@@ -267,16 +267,20 @@ ApplicationWindow {
 
                 TextField {
                     id: searchField
-                    Layout.fillWidth: true
+                    // A fixed (fractional) width, NOT fillWidth: the wordmark
+                    // trails this field, and the flavour line (further along the
+                    // row) changes length every 4.2 s cycle. When the field
+                    // absorbed the row's slack its width moved with the flavour
+                    // text and dragged the wordmark around with it. Pinned here,
+                    // the slack goes to the spacer below, so the field, the
+                    // wordmark and the help button all hold still while the
+                    // phrases cycle.
+                    Layout.preferredWidth: Math.round(window.width * 0.46)
                     // Stated rather than left to the row: a Material TextField
                     // floats its placeholder up as a label, and a field stretched
                     // to the header's full height clips that label off the top.
                     Layout.preferredHeight: 46
                     Layout.alignment: Qt.AlignVCenter
-                    // The wordmark sits at the head of the row, so the field must
-                    // not swallow the whole header: it yields to the mark instead
-                    // of pushing it off the right edge.
-                    Layout.maximumWidth: Math.round(window.width * 0.52)
                     placeholderText: qsTr("Search YouTube, or paste a link")
                     selectByMouse: true
                     font.pixelSize: 14
@@ -295,6 +299,14 @@ ApplicationWindow {
                     fillMode: Image.PreserveAspectFit
                     smooth: true
                     Layout.alignment: Qt.AlignVCenter
+                }
+
+                // The flexible gap: it swallows whatever the fixed-width search
+                // field leaves, pushing the flavour line and the help button to
+                // the right edge -- so the flavour sits right beside "?" -- while
+                // the field and its wordmark stay put on the left.
+                Item {
+                    Layout.fillWidth: true
                 }
 
                 // Idle flavour, dimmed so it reads as dressing rather than status.

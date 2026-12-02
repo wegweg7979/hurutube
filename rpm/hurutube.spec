@@ -13,7 +13,7 @@
 %global debug_package %{nil}
 
 Name:           hurutube
-Version:        0.1.7
+Version:        0.1.8
 Release:        1%{?dist}
 Summary:        A small YouTube player: search, watch, and no Shorts
 
@@ -94,6 +94,13 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/hurutube.desktop
 %{_datadir}/applications/hurutube.desktop
 
 %changelog
+* Wed Dec 02 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.8-1
+- The wordmark no longer drifts across the header. It trailed a search field
+  that absorbed the row's slack, so its position followed the cycling flavour
+  line's changing length every 4.2 s -- the branding slid left and right while
+  the phrases ticked over. The field now has a fixed (fractional) width and a
+  flexible spacer takes the slack, so the wordmark stays put at the end of the
+  search and the flavour line sits beside the help button, both steady.
 * Wed Nov 25 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.6-1
 - Loading no longer depends on the app racing itself. With no cached direct URL,
   playing handed mpv the plain YouTube URL while our own background resolve for the
