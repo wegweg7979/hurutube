@@ -273,10 +273,28 @@ ApplicationWindow {
                     // to the header's full height clips that label off the top.
                     Layout.preferredHeight: 46
                     Layout.alignment: Qt.AlignVCenter
+                    // The wordmark sits at the head of the row, so the field must
+                    // not swallow the whole header: it yields to the mark instead
+                    // of pushing it off the right edge.
+                    Layout.maximumWidth: Math.round(window.width * 0.52)
                     placeholderText: qsTr("Search YouTube, or paste a link")
                     selectByMouse: true
                     font.pixelSize: 14
                     onAccepted: window.runSearch(text)
+                }
+
+                // The wordmark, on the same row as the search so the app is
+                // named where the user looks first. Compiled into the binary by
+                // CMakeLists just like the QML (same resource alias), so it can
+                // never go missing from the workflow; a smaller sibling of the
+                // help overlay's 330-wide version.
+                Image {
+                    source: "images/hurutube-wordmark.png"
+                    Layout.preferredWidth: 116
+                    Layout.preferredHeight: Math.round(Layout.preferredWidth * 332 / 1400)
+                    fillMode: Image.PreserveAspectFit
+                    smooth: true
+                    Layout.alignment: Qt.AlignVCenter
                 }
 
                 // Idle flavour, dimmed so it reads as dressing rather than status.

@@ -139,18 +139,23 @@ Player::Player(QObject *parent, const QString &mpvBinary, const QString &socketP
                 const QStringList lines = QString::fromUtf8(output).split(QLatin1Char('\n'),
                                                                          Qt::SkipEmptyParts);
                 if (status != QProcess::NormalExit || code != 0 || lines.isEmpty()) {
-                    // One retry, WITH the cookies, and only after an anonymous
-                    // attempt has failed: this is the shape an age-gated or
-                    // members-only video fails in. It cannot be the other way
-                    // round -- signing in is also what makes YouTube serve no
-                    // formats at all to the clients yt-dlp uses, so cookies as
-                    // the default would play nothing (resolveArguments()).
-                    if (!m_cookieRetryTried && hasCookieSource()) {
-                        m_cookieRetryTried = true;
+                    // The default resolve runs WITH the cookies when a source
+                    // exists -- cookies are what defeat YouTube's throttle of
+                    // anonymous streams (measured: a throttled node cuts the
+                    // audio stream at ~1.6 MB while the signed session plays
+                    // at full speed). One anonymous retry is kept because
+                    // signing in is also what can make YouTube serve no
+                    // formats at all to the clients yt-dlp uses (measured on
+                    // this machine: 37 formats anonymously against 0 signed
+                    // in), and a wrong guess must never make playback choose
+                    // the dead path: cookies first, anonymous second, and if
+                    // both fail the video falls to mpv's own extraction.
+                    if (m_cookieRetryTried && hasCookieSource()) {
+                        m_cookieRetryTried = false;
                         m_resolving = url;
                         Restart::process(m_resolve, QStringLiteral("yt-dlp"),
-                                         resolveArguments(url, true),
-                                         QStringLiteral("the cookie retry"));
+                                         resolveArguments(url, false),
+                                         QStringLiteral("the anonymous retry"));
                         return;
                     }
                     // Our own resolve failed. Hand it to mpv -- but only after
@@ -352,16 +357,27 @@ void Player::startEngine()
     m_reconnect.start(100);
 }
 
-// An engine that starts and then exits looks exactly like an engine that is
+// An engine that starts and then exits can look exactly like an engine that is
 // simply idle, so its own last words are kept and reported: that is the
 // difference between "nothing plays" and knowing why.
 //
-// With video, the engine exits whenever the user closes mpv's window -- that is
-// the normal way to stop watching, not a fault, so the app treats it as the end
-// of playback and starts a fresh idle engine for the next video. Only an exit
-// that came with something on stderr (a rejected option, a missing device) is
-// reported as an error, and then the engine is left down rather than restarted
-// into a loop.
+// With video, the engine exits whenever the user closes mpv's window, or when
+// we tell it to quit -- the normal ways to stop watching, not a fault, so the
+// app treats a clean exit as the end of playback and starts a fresh idle engine
+// for the next video. (A file reaching its end does NOT exit the engine:
+// --idle=yes keeps it alive and idle, so the app advances the list instead.)
+//
+// What separates a normal close from a fault is the EXIT CODE, not stderr: a
+// rejected option or a missing device makes mpv exit non-zero (and usually
+// explain itself on stderr), while a user closing the window or a `quit` we
+// sent exits zero. Stderr alone cannot be trusted for the decision, because mpv
+// can drop a benign warning mid-session (a VA-API/avcodec note at some earlier
+// load) that then survives to the next exit and would make a perfectly normal
+// window-close read as a crash -- measured: the engine was left down and the
+// app stopped playing until restart. So the Open/quit/exit-zero case always
+// restarts the engine; only a non-zero or abnormal exit is reported and left
+// down rather than restarted into a loop, and then stderr (or the exit code if
+// it said nothing) is the reason.
 void Player::handleEngineExit(int code, QProcess::ExitStatus status)
 {
     if (m_shuttingDown)
@@ -380,14 +396,14 @@ void Player::handleEngineExit(int code, QProcess::ExitStatus status)
     emit durationChanged();
     emit stateChanged();
 
-    if (said.isEmpty()) {
+    const bool cleanClose = status == QProcess::NormalExit && code == 0;
+    if (cleanClose) {
         emit engineClosed(wasPlaying, lastPosition, lastDuration);
         startEngine();
         return;
     }
-    setError(tr("the playback engine (mpv) stopped: %1").arg(said));
-    Q_UNUSED(code);
-    Q_UNUSED(status);
+    const QString reason = said.isEmpty() ? tr("exit code %1").arg(code) : said;
+    setError(tr("the playback engine (mpv) stopped: %1").arg(reason));
 }
 
 // An engine that outlived the app keeps holding the IPC socket path, and the
@@ -497,7 +513,7 @@ void Player::presolve(const QString &url)
     if (m_awaitingPlay && m_resolving == m_pendingPlay.url
         && m_resolve.state() != QProcess::NotRunning)
         return;
-    startResolve(url, false);
+    startResolve(url, hasCookieSource());
 }
 
 void Player::presolveSoon(const QStringList &urls)
@@ -531,7 +547,7 @@ void Player::resolveNextInQueue()
         const QString url = m_presolveQueue.takeFirst();
         if (m_cache.fresh(url) || url == m_resolving)
             continue;
-        startResolve(url, false);
+        startResolve(url, hasCookieSource());
         return;
     }
 }
@@ -612,7 +628,7 @@ void Player::play(const QString &url, double startSeconds, const QString &title)
     m_playTimeout.start(kPlayResolveTimeoutMs);
     if (m_resolving == url && m_resolve.state() != QProcess::NotRunning)
         return;            // already on its way: just wait for it
-    startResolve(url, false);   // otherwise this row wins the race
+    startResolve(url, hasCookieSource());   // otherwise this row wins the race
 }
 
 // Load a resolved entry straight into the engine: the ~1 s path. m_currentUrl,

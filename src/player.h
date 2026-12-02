@@ -190,11 +190,14 @@ private:
     // resolve FIRST, so this never becomes the two-extractions case it fixes.
     void fallBackToMpv();
 
-    // yt-dlp's arguments for ONE resolve attempt. Anonymous goes first and the
-    // cookies are a fallback, never the default: a signed-in session is what
-    // makes YouTube hand the clients yt-dlp uses an empty format list (measured
-    // on this machine: 37 formats anonymously against 0 signed in, on every
-    // video tried), so cookies-as-default plays nothing at all.
+    // yt-dlp's arguments for ONE resolve attempt. When a cookie source exists
+    // the FIRST attempt uses it -- cookies defeat YouTube's throttle of
+    // anonymous streams (a throttled node cut the audio stream at ~1.6 MB on
+    // this machine while the signed session played at full speed). One
+    // anonymous retry is kept because signing in can also make YouTube serve
+    // no formats at all to the clients yt-dlp uses (measured: 37 formats
+    // anonymously against 0 signed in), so cookies-first, anonymous-second is
+    // never the dead path either way.
     QStringList resolveArguments(const QString &url, bool withCookies) const;
     bool hasCookieSource() const
     {
@@ -244,8 +247,11 @@ private:
     QString m_currentTitle;
     double m_currentStart = 0;
     bool m_retried = false;
-    // Set for the second resolve attempt of one URL: it is what tells a
-    // cookie-only video apart from one that came back anonymously.
+    // True when the resolve in flight ran WITH the cookies. It is what tells
+    // the failure path "try anonymous now" (when a source exists) and what gets
+    // stamped into the cached entry so the app reports which session actually
+    // played -- a cookie-first video whose anonymous retry succeeded reads as
+    // anonymous, and one that only played signed in reads as signed in.
     bool m_cookieRetryTried = false;
 
     bool m_playing = false;
