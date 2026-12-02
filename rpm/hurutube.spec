@@ -13,7 +13,7 @@
 %global debug_package %{nil}
 
 Name:           hurutube
-Version:        0.1.6
+Version:        0.1.7
 Release:        1%{?dist}
 Summary:        A small YouTube player: search, watch, and no Shorts
 
