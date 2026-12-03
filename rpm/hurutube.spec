@@ -13,7 +13,7 @@
 %global debug_package %{nil}
 
 Name:           hurutube
-Version:        0.1.8
+Version:        0.1.9
 Release:        1%{?dist}
 Summary:        A small YouTube player: search, watch, and no Shorts
 
@@ -94,6 +94,21 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/hurutube.desktop
 %{_datadir}/applications/hurutube.desktop
 
 %changelog
+* Thu Dec 03 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.9-1
+- Autoplay is a toggle instead of a rule. A video that reached its end always
+  started the next row with no way to stop it; now N, or the footer's Autoplay
+  button, turns that off for the session, and `autoplay = false` in
+  config.toml makes off the startup state. The key is optional and read-only
+  like `codec` (config.toml also holds cookie settings), so an absent,
+  misspelled or half-edited line keeps the default rather than quietly queueing
+  a session. With it off the status line says the video finished, because an
+  idle window after a video ends is otherwise indistinguishable from a hang.
+- The header's cycling flavour words are set in HuruPixel, the hurunagus pixel
+  face, at 16px -- the face's stems are eighths of an em, so 16 draws them a
+  solid 2px where the rest of the header's 12px would grey the line out on half
+  pixels. The family is resolved from the font database at startup and falls
+  back to the shell font where the face is not installed, so a COPR install on
+  another machine still reads normally.
 * Wed Dec 02 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.8-1
 - The wordmark no longer drifts across the header. It trailed a search field
   that absorbed the row's slack, so its position followed the cycling flavour
