@@ -6,6 +6,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFontDatabase>
+#include <QGuiApplication>
 #include <QHash>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -60,11 +62,34 @@ Theme::Theme(const QString &currentDirectory, const QString &stateDirectory, QOb
     connect(&m_roundingPoll, &QTimer::timeout, this, &Theme::refreshRounding);
     m_roundingPoll.start();
 
+    // Resolved once: Qt caches its font database per process, so this cannot
+    // change under a running window (theme.h says why there is no NOTIFY).
+    m_pixelFontFamily = pixelFamily(m_fontFamily);
+
     reload();
     refreshRounding();
 }
 
 Theme::~Theme() = default;
+
+QString Theme::pixelFamily(const QString &fallback)
+{
+    // The face ships with the hurunagus image (/usr/share/fonts/hurunagus) and can
+    // also be installed per user, but this app is published from a COPR too -- on
+    // a machine without it, asking for the family by name would silently draw in
+    // whatever Qt falls back to. So ask the font database, and when the answer is
+    // no, hand back the shell's own font. A headless run (the tests, --status) has
+    // no GUI application, and QFontDatabase would only warn there.
+    if (!qobject_cast<QGuiApplication *>(QCoreApplication::instance()))
+        return fallback;
+    const QStringList families = QFontDatabase::families();
+    for (const QString &family : families) {
+        // Case-insensitively: the name comes back from fontconfig, not from us.
+        if (family.compare(QStringLiteral("HuruPixel"), Qt::CaseInsensitive) == 0)
+            return family;
+    }
+    return fallback;
+}
 
 QHash<QString, QString> Theme::readColors(const QString &path)
 {

@@ -17,6 +17,7 @@
 #include "restartprocess.h"
 #include "resolves.h"
 #include "search.h"
+#include "theme.h"
 
 // Captures warnings so a test can assert that a fix is quiet when it should be.
 namespace {
@@ -55,6 +56,7 @@ private slots:
     void restartDoesNotWarnWhenItCanJustStart();
     void codecConfigWordsAreRead();
     void autoplayFlagIsReadAndDefaultsToOn();
+    void themePixelFamilyFallsBackWithoutAGui();
     void codecAutoFollowsTheDriverNotTheModel();
     void codecOnlyDecodingEntrypointsCount();
     void codecSelectorAlwaysKeepsAWayToPlay();
@@ -796,6 +798,17 @@ void HurutubeTests::autoplayFlagIsReadAndDefaultsToOn()
     // A key that merely starts with the same letters never answers for it.
     writeFile(config, QStringLiteral("autoplay_later = false\nautoplay = yes\n"));
     QCOMPARE(Config::flagFrom(config, QStringLiteral("autoplay"), false), true);
+}
+
+// The header's flavour words ask for HuruPixel. A build published from the COPR
+// lands on machines that do not have that face, and the tests themselves run
+// under a plain QCoreApplication -- which is the headless case: no font database,
+// so the shell font has to come back rather than an empty family that would leave
+// the label to Qt's own fallback.
+void HurutubeTests::themePixelFamilyFallsBackWithoutAGui()
+{
+    const QString fallback = QStringLiteral("JetBrainsMono Nerd Font");
+    QCOMPARE(Theme::pixelFamily(fallback), fallback);
 }
 
 QTEST_GUILESS_MAIN(HurutubeTests)

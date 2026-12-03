@@ -30,6 +30,12 @@ class Theme : public QObject {
     Q_PROPERTY(QString magenta READ magenta NOTIFY changed)
     Q_PROPERTY(int radius READ radius NOTIFY changed)
     Q_PROPERTY(QString fontFamily READ fontFamily NOTIFY changed)
+    // The user's own pixel face (HuruPixel) for display text -- the header's
+    // flavour words -- or fontFamily when that face is not installed. No NOTIFY
+    // on purpose: Qt caches its font database per process, so a face installed
+    // while the app is running cannot appear until the next start, and there is
+    // nothing to tell the UI about.
+    Q_PROPERTY(QString pixelFontFamily READ pixelFontFamily)
 
 public:
     // Both paths are injectable so the tests need no live desktop.
@@ -55,9 +61,15 @@ public:
     QString magenta() const { return m_magenta; }
     int radius() const { return m_radius; }
     QString fontFamily() const { return m_fontFamily; }
+    QString pixelFontFamily() const { return m_pixelFontFamily; }
 
     // Parses Omarchy's colors.toml. Static and path-based for testability.
     static QHash<QString, QString> readColors(const QString &path);
+
+    // HuruPixel if this machine has it, else `fallback`. Static so the headless
+    // tests can prove the no-GUI answer without building a Theme (whose
+    // constructor starts timers and asks hyprctl).
+    static QString pixelFamily(const QString &fallback);
 
 signals:
     void changed();
@@ -86,6 +98,7 @@ private:
     QString m_blue = QStringLiteral("#7aa2f7");
     QString m_magenta = QStringLiteral("#ad8ee6");
     QString m_fontFamily = QStringLiteral("JetBrainsMono Nerd Font");
+    QString m_pixelFontFamily = QStringLiteral("JetBrainsMono Nerd Font");
     int m_radius = 0;
 
     QFileSystemWatcher m_watcher;

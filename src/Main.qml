@@ -321,13 +321,19 @@ ApplicationWindow {
                 }
 
                 // Idle flavour, dimmed so it reads as dressing rather than status.
+                // Set in HuruPixel, the user's own 5x9 pixel face (theme.h falls
+                // back to the shell font where it is not installed) -- and 16px
+                // because the face's stems are eighths of an em: 16 draws them a
+                // solid 2px, where the 12px the rest of the header uses lands
+                // them on half pixels and greys the whole line out.
                 Text {
                     id: phraseLabel
                     Layout.alignment: Qt.AlignVCenter
                     Layout.maximumWidth: Math.round(window.width * 0.34)
                     text: window.phraseText
                     color: theme.muted
-                    font.pixelSize: 12
+                    font.family: theme.pixelFontFamily
+                    font.pixelSize: 16
                     elide: Text.ElideRight
                 }
 
