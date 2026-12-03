@@ -23,4 +23,12 @@ QString read(const QString &key);
 // of its own.
 QString readFrom(const QString &filePath, const QString &key);
 
+// A true/false setting: `on`/`off`, `true`/`false`, `yes`/`no`, `1`/`0`, in any
+// case. Anything else -- a missing key, a misspelling, a half-edited line --
+// gives `fallback`, because a typo in a file nothing here can rewrite must never
+// change what the app does (the rule codec.h applies to `codec`). `fallback` is
+// what makes "absent" mean the default instead of "off".
+bool flag(const QString &key, bool fallback);
+bool flagFrom(const QString &filePath, const QString &key, bool fallback);
+
 }  // namespace Config

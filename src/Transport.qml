@@ -9,6 +9,11 @@ Rectangle {
     id: transport
 
     property var row: null
+    // Mirrors the window's autoplay state; the button does not set it itself --
+    // it asks, so there is one place (Main.qml) that owns the value.
+    property bool autoAdvance: true
+
+    signal autoAdvanceToggled()
 
     implicitHeight: 78
     color: theme.darkBackground
@@ -107,6 +112,15 @@ Rectangle {
             flat: true
             text: player.audioOnly ? qsTr("Video") : qsTr("Audio only")
             onClicked: player.audioOnly = !player.audioOnly
+        }
+
+        // Whether the row after this one starts by itself when this one ends.
+        // The state is in the label because nothing else in the window shows it,
+        // and it is worth knowing before a video ends rather than after.
+        Button {
+            flat: true
+            text: transport.autoAdvance ? qsTr("Autoplay: on") : qsTr("Autoplay: off")
+            onClicked: transport.autoAdvanceToggled()
         }
 
         Button {

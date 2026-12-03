@@ -148,8 +148,8 @@ signals:
     void audioOnlyChanged();
     void codecChanged();
     void resolvingChanged();
-    // Playback of the current entry ran to its end (reason=eof), which is what
-    // advances the list.
+    // Playback of the current entry ran to its end (reason=eof). What that means
+    // is the window's decision: it starts the next row unless autoplay is off.
     void finished();
     // The engine exited because the user closed its window. `wasPlaying` says
     // whether that interrupted a video or just ended one, and the position and

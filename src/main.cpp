@@ -330,6 +330,12 @@ int main(int argc, char *argv[])
     // guess about the machine's generation.
     engine.rootContext()->setContextProperty(QStringLiteral("codecStatus"),
                                              player.codecStatus());
+    // Whether a video that ends starts the next row. On by default -- that has
+    // always been the behaviour -- but `autoplay = false` in config.toml turns it
+    // off every time the app starts, and N (or the footer button) turns it off for
+    // the session. Read here rather than in QML because the file is C++'s to read.
+    engine.rootContext()->setContextProperty(QStringLiteral("autoplayDefault"),
+                                             Config::flag(QStringLiteral("autoplay"), true));
 
     // The engine comes up here, after the cookie source is set: setCookieSource()
     // restarts a *running* engine when the source changes, so starting it in the

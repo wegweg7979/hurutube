@@ -11,6 +11,7 @@
 #include <functional>
 
 #include "codec.h"
+#include "config.h"
 #include "cookies.h"
 #include "history.h"
 #include "restartprocess.h"
@@ -53,6 +54,7 @@ private slots:
     void restartStartsDirectlyWhenNothingIsRunning();
     void restartDoesNotWarnWhenItCanJustStart();
     void codecConfigWordsAreRead();
+    void autoplayFlagIsReadAndDefaultsToOn();
     void codecAutoFollowsTheDriverNotTheModel();
     void codecOnlyDecodingEntrypointsCount();
     void codecSelectorAlwaysKeepsAWayToPlay();
@@ -762,6 +764,38 @@ void HurutubeTests::resolvesCapWhatTheyKeepAndForgetOnDemand()
     Resolves again(path);
     QVERIFY(!again.fresh(QStringLiteral("https://www.youtube.com/watch?v=%1")
                              .arg(Resolves::kMaxEntries + 4)));
+}
+
+// Autoplay is an optional key whose absence means ON, so the reader has to have
+// an explicit fallback: `read()` alone cannot tell "not set" from "set to off",
+// and a typo in a file the app never writes must not silently change behaviour.
+void HurutubeTests::autoplayFlagIsReadAndDefaultsToOn()
+{
+    QTemporaryDir home;
+    QVERIFY(home.isValid());
+    const QString config = home.path() + QStringLiteral("/config.toml");
+
+    // No file at all: the app's own default, which is on.
+    QCOMPARE(Config::flagFrom(config, QStringLiteral("autoplay"), true), true);
+
+    writeFile(config, QStringLiteral("autoplay = false\n"));
+    QCOMPARE(Config::flagFrom(config, QStringLiteral("autoplay"), true), false);
+
+    // Quoted, capitals and a trailing comment all still count.
+    writeFile(config, QStringLiteral("autoplay = \"Off\"   # not while working\n"));
+    QCOMPARE(Config::flagFrom(config, QStringLiteral("autoplay"), true), false);
+
+    writeFile(config, QStringLiteral("autoplay = on\n"));
+    QCOMPARE(Config::flagFrom(config, QStringLiteral("autoplay"), true), true);
+
+    // A misspelling is not a word this app defined: the caller's default stands.
+    writeFile(config, QStringLiteral("autoplay = ture\n"));
+    QCOMPARE(Config::flagFrom(config, QStringLiteral("autoplay"), true), true);
+    QCOMPARE(Config::flagFrom(config, QStringLiteral("autoplay"), false), false);
+
+    // A key that merely starts with the same letters never answers for it.
+    writeFile(config, QStringLiteral("autoplay_later = false\nautoplay = yes\n"));
+    QCOMPARE(Config::flagFrom(config, QStringLiteral("autoplay"), false), true);
 }
 
 QTEST_GUILESS_MAIN(HurutubeTests)

@@ -31,6 +31,10 @@ ApplicationWindow {
     property bool statusIsError: false
     property bool helpOpen: false
     property bool historyOpen: false
+    // Whether a video that ends starts the next row. On unless config.toml says
+    // `autoplay = false`; N (or the footer button) flips it for the session,
+    // because config.toml is read-only on purpose (config.h).
+    property bool autoAdvance: autoplayDefault
 
     // A rotating bit of flavour text in the header, the way Omarchy's shell
     // panels idle on theirs ("Herding headsets"). Pure dressing, no function.
@@ -232,7 +236,14 @@ ApplicationWindow {
         target: player
 
         function onFinished() {
-            window.playNext(1)
+            // A video that reaches its end plays the row after it -- unless the
+            // toggle is off. Saying so out loud matters: an idle window after a
+            // video ends is otherwise indistinguishable from a hang.
+            if (window.autoAdvance) {
+                window.playNext(1)
+                return
+            }
+            window.setStatus(qsTr("finished — autoplay is off (N turns it on)"), false)
         }
 
         // The video window was closed. That is the normal way to stop watching,
@@ -455,6 +466,8 @@ ApplicationWindow {
         Transport {
             Layout.fillWidth: true
             row: window.current
+            autoAdvance: window.autoAdvance
+            onAutoAdvanceToggled: window.autoAdvance = !window.autoAdvance
         }
     }
 
@@ -583,6 +596,15 @@ ApplicationWindow {
         autoRepeat: false
         enabled: !searchField.activeFocus
         onActivated: player.cycleCodec()
+    }
+
+    // Autoplay: whether a video that ends starts the next row. Same rule as the
+    // codec key -- the session value, with config.toml only supplying the start.
+    Shortcut {
+        sequence: "N"
+        autoRepeat: false
+        enabled: !searchField.activeFocus
+        onActivated: window.autoAdvance = !window.autoAdvance
     }
 
     Shortcut {

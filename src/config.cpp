@@ -39,4 +39,21 @@ QString readFrom(const QString &filePath, const QString &key)
     return {};
 }
 
+bool flag(const QString &key, bool fallback)
+{
+    return flagFrom(path(), key, fallback);
+}
+
+bool flagFrom(const QString &filePath, const QString &key, bool fallback)
+{
+    const QString value = readFrom(filePath, key).toLower();
+    if (value == QLatin1String("on") || value == QLatin1String("true")
+        || value == QLatin1String("yes") || value == QLatin1String("1"))
+        return true;
+    if (value == QLatin1String("off") || value == QLatin1String("false")
+        || value == QLatin1String("no") || value == QLatin1String("0"))
+        return false;
+    return fallback;
+}
+
 }  // namespace Config
