@@ -360,13 +360,17 @@ void Feeds::handleChannelReply(QNetworkReply *reply, const QString &channelId)
     m_cache.insert(channelId, cached);
 
     fetchNext();
+    // One changed() per reply, not one wait for the slowest channel: a feed
+    // timeout is 15 s, so holding the whole list back for the last answer is a
+    // visible stall even though the earlier feeds are already in hand (the same
+    // reason the status line counts channels read as they arrive).
+    rebuild();
     if (m_inFlight == 0 && m_queue.isEmpty()) {
-        rebuild();
         // One write per refresh, not one per channel: the cache is the list that
         // will greet the next open.
         save();
-        emit busyChanged();
     }
+    emit busyChanged();
 }
 
 void Feeds::rebuild()

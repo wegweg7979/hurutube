@@ -47,6 +47,7 @@ private slots:
     void flatListRowsFromYtdlp();
     void historyRemembersAndResumes();
     void historyResumeRule();
+    void historyQuietWhenNothingMoved();
     void historySurvivesAWriteAndRead();
     void historyDropsEntriesItCannotUse();
     void cookiesAreCountedByName();
@@ -295,6 +296,33 @@ void HurutubeTests::historyResumeRule()
     QCOMPARE(history.positionFor(QStringLiteral("aqz-KE-bpKQ")), 0.0);
     history.setPosition(QStringLiteral("aqz-KE-bpKQ"), 592.0, 600.0);
     QCOMPARE(history.positionFor(QStringLiteral("aqz-KE-bpKQ")), 0.0);
+}
+
+void HurutubeTests::historyQuietWhenNothingMoved()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    History history(directory.filePath(QStringLiteral("history.json")));
+
+    QVariantMap row;
+    row.insert(QStringLiteral("id"), QStringLiteral("aqz-KE-bpKQ"));
+    row.insert(QStringLiteral("title"), QStringLiteral("Big Buck Bunny"));
+    row.insert(QStringLiteral("seconds"), 634.0);
+    history.remember(row);
+    history.setPosition(QStringLiteral("aqz-KE-bpKQ"), 300.0, 634.0);
+
+    // The window writes the position every five seconds while a video plays -- and
+    // while one is PAUSED, where it does not move. Those ticks must not rewrite the
+    // file or re-emit changed() to every list bound to it.
+    QSignalSpy spy(&history, &History::changed);
+    history.setPosition(QStringLiteral("aqz-KE-bpKQ"), 300.0, 634.0);
+    history.setPosition(QStringLiteral("aqz-KE-bpKQ"), 300.0, 634.0);
+    QCOMPARE(spy.count(), 0);
+
+    // A real move still lands, once.
+    history.setPosition(QStringLiteral("aqz-KE-bpKQ"), 305.0, 634.0);
+    QCOMPARE(spy.count(), 1);
+    QCOMPARE(history.positionFor(QStringLiteral("aqz-KE-bpKQ")), 305.0);
 }
 
 void HurutubeTests::historySurvivesAWriteAndRead()

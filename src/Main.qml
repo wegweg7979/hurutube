@@ -198,10 +198,27 @@ ApplicationWindow {
                 window.setStatus(qsTr("fetching your channels…"), false)
             return
         }
+        // This runs once per feed reply, so a refresh that lands while the user is
+        // already moving through the list must not pull them back to the top: keep
+        // the row they are on (by id) and where the list was scrolled.
+        const current = window.rowAt(list.currentIndex)
+        const keepId = current ? current.id : ""
+        const scroll = list.contentY
         results.clear()
         for (let i = 0; i < rows.length; ++i)
             results.append(rows[i])
-        list.currentIndex = rows.length > 0 ? 0 : -1
+        let index = 0
+        for (let i = 0; i < rows.length; ++i) {
+            if (rows[i].id === keepId) {
+                index = i
+                break
+            }
+        }
+        list.currentIndex = index
+        list.forceLayout()
+        // Flickable clamps this to the new bounds; measured on a 40→45 row refill
+        // that the offset survives (contentY 1000 stays 1000).
+        list.contentY = scroll
         // With a refresh budget the list is deliberately a slice of the channels,
         // so the status line says how much of the set is behind it.
         const read = feeds.channelsRead

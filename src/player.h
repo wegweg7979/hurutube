@@ -328,6 +328,12 @@ private:
     bool m_audioOnly = false;
     double m_position = 0;
     double m_duration = 0;
+    // The whole second last handed to the window. mpv reports time-pos once per
+    // frame, and the only thing that shows it is the transport clock, which prints
+    // whole seconds -- so the emit is coalesced onto the visible second instead of
+    // the frame (-1 = nothing emitted yet, so the first report after a start always
+    // goes out).
+    int m_emittedSecond = -1;
     int m_volume = 100;
     QString m_mediaTitle;
     QString m_lastError;

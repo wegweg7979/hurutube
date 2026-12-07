@@ -147,6 +147,14 @@ void History::setPosition(const QString &id, double position, double duration)
         // Past the end credits the entry is finished: remembering "1 s left"
         // would offer to resume a video the user just watched.
         const double stored = resumePoint(position, duration);
+        const double recorded = entry.value(QStringLiteral("position")).toDouble();
+        const double recordedLength = entry.value(QStringLiteral("seconds")).toDouble();
+        // Nothing new to record. The window writes this every five seconds while a
+        // video plays -- and while one is PAUSED -- so without this a stalled
+        // position rewrote the file (and re-emitted changed() to every list bound
+        // to it) for as long as the window stayed open.
+        if (stored == recorded && (duration <= 0 || duration == recordedLength))
+            return;
         entry.insert(QStringLiteral("position"), stored);
         if (duration > 0)
             entry.insert(QStringLiteral("seconds"), duration);

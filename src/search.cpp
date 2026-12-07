@@ -124,6 +124,15 @@ Search::Search(QObject *parent, const QString &ytdlpBinary)
             [this](int code, QProcess::ExitStatus status) {
                 const QByteArray output = m_ytdlpOutput;
                 m_ytdlpOutput.clear();
+                // The app itself stopped this one (a newer listing took the
+                // process over). Its exit says nothing about the request that is
+                // running now -- and reporting it as that request's answer is how
+                // a quick second click used to show "could not list" for a listing
+                // that then arrived perfectly (see m_runningId).
+                if (m_runningId != m_requestId) {
+                    emit busyChanged();
+                    return;
+                }
                 const QString what = m_currentRequest;
                 m_currentRequest.clear();
                 emit busyChanged();
@@ -142,14 +151,32 @@ Search::~Search()
     // are already gone.
     m_ytdlpProcess.disconnect();
     if (m_reply) {
+        // NEVER deleteLater() from a destructor. There is no event loop left to
+        // honour it, and the call itself faults: measured SIGSEGV inside
+        // QObject::deleteLater from this very line, quitting while a search was in
+        // flight. Abort, disconnect, drop the pointer -- the
+        // QNetworkAccessManager owns its replies.
+        m_reply->disconnect(this);
         m_reply->abort();
-        m_reply->deleteLater();
         m_reply = nullptr;
     }
     if (m_ytdlpProcess.state() != QProcess::NotRunning) {
         m_ytdlpProcess.kill();
         m_ytdlpProcess.waitForFinished(500);
     }
+}
+
+void Search::supersedeReply()
+{
+    if (!m_reply)
+        return;
+    // Disconnected FIRST, so the abort cannot run the handler of the request that
+    // is replacing it, then stopped so it stops costing bandwidth, then dropped:
+    // the manager owns the reply and will free it.
+    m_reply->disconnect(this);
+    m_reply->abort();
+    m_reply->deleteLater();
+    m_reply = nullptr;
 }
 
 void Search::setHeading(const QString &heading)
@@ -335,14 +362,21 @@ double Search::secondsFromText(const QString &text)
 
 void Search::fetchCredentials()
 {
+    supersedeReply();
     QNetworkRequest request(QUrl(QStringLiteral("https://www.youtube.com/")));
     request.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(kUserAgent));
     request.setRawHeader("Accept-Language", "en-US,en;q=0.9");
     request.setRawHeader("Cookie", kConsentCookie);
-    m_reply = m_network.get(request);
+    QNetworkReply *reply = m_network.get(request);
+    m_reply = reply;
     emit busyChanged();
-    connect(m_reply, &QNetworkReply::finished, this, [this] {
-        QNetworkReply *reply = m_reply;
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        // Superseded (a newer search, or a newer credential fetch): its answer is
+        // about a question nobody is waiting for any more.
+        if (reply != m_reply) {
+            reply->deleteLater();
+            return;
+        }
         m_reply = nullptr;
         const QByteArray body = reply->readAll();
         reply->deleteLater();
@@ -398,6 +432,7 @@ void Search::performSearch(const QString &query)
     body.insert(QStringLiteral("context"), context);
     body.insert(QStringLiteral("query"), query);
 
+    supersedeReply();
     QNetworkRequest request(QUrl(QStringLiteral("https://www.youtube.com/youtubei/v1/search?key=%1"
                                                "&prettyPrint=false")
                                      .arg(m_key)));
@@ -405,10 +440,16 @@ void Search::performSearch(const QString &query)
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     request.setRawHeader("Accept-Language", "en-US,en;q=0.9");
     request.setRawHeader("Cookie", kConsentCookie);
-    m_reply = m_network.post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    QNetworkReply *reply = m_network.post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
+    m_reply = reply;
     emit busyChanged();
-    connect(m_reply, &QNetworkReply::finished, this, [this, query] {
-        QNetworkReply *reply = m_reply;
+    connect(reply, &QNetworkReply::finished, this, [this, reply, query] {
+        // Superseded: the user has asked for something else, so this answer must
+        // not be shown under the newer request's heading.
+        if (reply != m_reply) {
+            reply->deleteLater();
+            return;
+        }
         m_reply = nullptr;
         const QByteArray body = reply->readAll();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -517,8 +558,14 @@ void Search::runYtDlp(const QString &url, const QString &heading)
     };
     arguments += cookieArguments();
     arguments << url;
+    // Which listing this start is for. A listing stopped by the next one exits
+    // here too, so the process records its own request: its exit must not be read
+    // as the answer of the request that replaced it (the same rule player.cpp
+    // applies to resolves).
+    const int thisRequest = ++m_requestId;
     emit busyChanged();
-    Restart::process(m_ytdlpProcess, m_ytdlp, arguments, QStringLiteral("the yt-dlp listing"));
+    Restart::process(m_ytdlpProcess, m_ytdlp, arguments, QStringLiteral("the yt-dlp listing"),
+                     1500, [this, thisRequest] { m_runningId = thisRequest; });
     // Only wait when a start actually happened: a deferred one (the previous
     // listing would not die) is not a failure, and waiting on it would report
     // "could not start yt-dlp" for a listing that is about to run.

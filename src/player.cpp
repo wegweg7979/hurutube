@@ -415,6 +415,7 @@ void Player::handleEngineExit(int code, QProcess::ExitStatus status)
     m_paused = false;
     m_position = 0;
     m_duration = 0;
+    m_emittedSecond = -1;
     emit positionChanged();
     emit durationChanged();
     emit stateChanged();
@@ -781,6 +782,9 @@ void Player::play(const QString &url, double startSeconds, const QString &title)
     if (url.isEmpty())
         return;
     m_position = 0;
+    // A new video's first report is a change even if it lands on the same second
+    // the last one ended on.
+    m_emittedSecond = -1;
     m_duration = 0;
     m_retried = false;
     m_currentUrl = url;
@@ -914,6 +918,7 @@ void Player::stop()
     }
     send({QStringLiteral("stop")});
     m_position = 0;
+    m_emittedSecond = -1;
     m_playing = false;
     m_paused = false;
     emit positionChanged();
@@ -966,7 +971,16 @@ void Player::handleProperty(int id, const QJsonValue &value)
     case IdTimePos:
         if (value.isDouble()) {
             m_position = value.toDouble();
-            emit positionChanged();
+            // MPV reports time-pos once per frame (measured: 61 a second on a 60 fps
+            // video). The only consumer is the transport clock, which prints whole
+            // seconds, so emitting every report re-lays-out that text sixty times a
+            // second to show the same number. The full-precision value is still
+            // kept: the history write and the resume point use it.
+            const int second = int(m_position);
+            if (second != m_emittedSecond) {
+                m_emittedSecond = second;
+                emit positionChanged();
+            }
         }
         break;
     case IdDuration:

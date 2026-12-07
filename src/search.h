@@ -92,6 +92,10 @@ private:
     void runYtDlp(const QString &url, const QString &heading);
     void handleFlatList(const QByteArray &json);
     QStringList cookieArguments() const;
+    // Stops and forgets a reply that is still in flight: the question it was asked
+    // is no longer the one being asked, and two replies sharing m_reply is how a
+    // fast second search used to eat the first one's answer.
+    void supersedeReply();
     bool needsCredentials() const { return m_key.isEmpty() || m_clientVersion.isEmpty(); }
 
     QString m_ytdlp;
@@ -108,4 +112,11 @@ private:
     QString m_cookiesFile;
     QString m_cookiesFromBrowser;
     QString m_currentRequest;
+    // Which listing is current, and which one the RUNNING process was started for.
+    // They differ for as long as it takes a stopped listing to die: reading that
+    // exit as the new request's answer is what made a quick second click report
+    // "could not list" for a listing that was about to succeed. (player.cpp keeps
+    // the same rule for resolves -- m_resolveOwner.)
+    int m_requestId = 0;
+    int m_runningId = 0;
 };
