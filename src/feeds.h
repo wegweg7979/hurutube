@@ -52,8 +52,12 @@ public:
 
     // One feed reply to the app's row maps. Static and pure, so it is tested
     // against the reply saved in tests/fixtures with no network at all.
+    // `feedName` (optional) receives the channel's own <title>, which a feed with no
+    // entries still carries -- the only way a channel that never posts learns its
+    // name.
     static QVariantList parse(const QByteArray &xml, const QString &channelId,
-                              const QString &channelTitle, qint64 now = 0);
+                              const QString &channelTitle, qint64 now = 0,
+                              QString *feedName = nullptr);
     static QString feedUrlFor(const QString &channelId);
     // Which channels one refresh should fetch, oldest-checked first, capped at
     // `budget` (0 = no cap). Pure, so the budget rule is tested without a network.

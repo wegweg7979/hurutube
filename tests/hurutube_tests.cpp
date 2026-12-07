@@ -78,6 +78,7 @@ private slots:
     void feedRowsComeFromTheRealReply();
     void feedRefreshWalksTheChannelsOldestFirst();
     void feedCacheSurvivesARestart();
+    void feedCacheKeepsAChannelThatNeverPosts();
 
 private:
     static QByteArray fixture(const QString &name)
@@ -1063,7 +1064,41 @@ void HurutubeTests::feedCacheSurvivesARestart()
              QStringLiteral("OdjOdxEkZEU"));
 }
 
+// A channel whose feed has no videos still counts as read: dropping it would spend
+// a slot of the refresh budget on it at every single open.
+void HurutubeTests::feedCacheKeepsAChannelThatNeverPosts()
+{
+    const QByteArray emptyFeed =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<feed xmlns:yt=\"http://www.youtube.com/xml/schemas/2015\" xmlns=\"http://www.w3.org/2005/Atom\">"
+        "<id>yt:channel:2UsbIAQ2Ol0wkqfYbX_iWQ</id><title>Curtains of Silence</title></feed>";
+    QString name;
+    QVERIFY(Feeds::parse(emptyFeed, QStringLiteral("UC2UsbIAQ2Ol0wkqfYbX_iWQ"), QString(), 0, &name).isEmpty());
+    // The name arrives even when there is nothing to list.
+    QCOMPARE(name, QStringLiteral("Curtains of Silence"));
+
+    QTemporaryDir home;
+    QVERIFY(home.isValid());
+    const QString path = home.path() + QStringLiteral("/feeds.json");
+
+    QVariantMap entry;
+    entry.insert(QStringLiteral("fetched"), double(1796665000));
+    entry.insert(QStringLiteral("title"), name);
+    entry.insert(QStringLiteral("rows"), QVariantList{});
+    QVariantMap channels;
+    channels.insert(QStringLiteral("UC2UsbIAQ2Ol0wkqfYbX_iWQ"), entry);
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(Feeds::serializeCache(channels));
+    file.close();
+
+    Feeds feeds(nullptr, QString(), path);
+    QCOMPARE(feeds.channelsRead(), 1);      // read, and therefore not re-picked
+    QCOMPARE(feeds.videos().size(), 0);     // but nothing to show
+}
+
 QTEST_GUILESS_MAIN(HurutubeTests)
+
 
 
 #include "hurutube_tests.moc"

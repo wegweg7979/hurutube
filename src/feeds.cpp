@@ -119,7 +119,7 @@ QString Feeds::relativeFrom(qint64 epoch, qint64 now)
 }
 
 QVariantList Feeds::parse(const QByteArray &xml, const QString &channelId,
-                          const QString &channelTitle, qint64 now)
+                          const QString &channelTitle, qint64 now, QString *feedName)
 {
     QString feedTitle = channelTitle;
     QVariantList rows;
@@ -199,6 +199,8 @@ QVariantList Feeds::parse(const QByteArray &xml, const QString &channelId,
             inEntry = false;
         }
     }
+    if (feedName)
+        *feedName = feedTitle;
     return rows;
 }
 
@@ -279,8 +281,8 @@ void Feeds::load()
                 continue;
             cached.rows.append(row);
         }
-        if (!cached.rows.isEmpty())
-            m_cache.insert(it.key(), cached);
+        // Kept even when it has no rows: see the note in handleChannelReply.
+        m_cache.insert(it.key(), cached);
     }
     if (!m_cache.isEmpty())
         rebuild();
@@ -342,18 +344,19 @@ void Feeds::handleChannelReply(QNetworkReply *reply, const QString &channelId)
 
     const QByteArray body = reply->readAll();
     cached.fetched = QDateTime::currentSecsSinceEpoch();
-    const QVariantList rows = parse(body, channelId, cached.title);
-    if (!rows.isEmpty()) {
-        const QString name = rows.first().toMap().value(QStringLiteral("channel")).toString();
+    QString name;
+    const QVariantList rows = parse(body, channelId, cached.title, 0, &name);
+    if (!rows.isEmpty())
         cached.rows = rows;
-        if (cached.title != name) {
-            cached.title = name;
-            // The feed names itself: a channel followed by id alone gets a name
-            // here, and the status line stops quoting a UC id at the user.
-            if (!name.isEmpty())
-                emit titleLearned(channelId, name);
-        }
+    if (!name.isEmpty() && cached.title != name) {
+        cached.title = name;
+        // The feed names itself: a channel followed by id alone gets a name here,
+        // and the status line stops quoting a UC id at the user.
+        emit titleLearned(channelId, name);
     }
+    // Cached even with no rows: "read" is a fact about the fetch, not about the
+    // channel having anything to list. A channel that never posts must keep its
+    // stamp or it is re-fetched on every single open, at the budget's expense.
     m_cache.insert(channelId, cached);
 
     fetchNext();
