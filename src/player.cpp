@@ -1090,6 +1090,19 @@ void Player::handleLine(const QByteArray &line)
             return;
         }
         if (reason == QStringLiteral("error")) {
+            // The engine's own words are the only thing that names the cause: mpv
+            // puts "loading failed"/"error" in the event, and whatever it wrote to
+            // stderr survives here (a refused segment, a dead URL, a codec). Logged
+            // for EVERY failed load, including the one that triggers the retry
+            // below, so the first (real) reason is never swallowed.
+            QString said = event.value(QStringLiteral("error")).toString();
+            if (said.isEmpty())
+                said = QString::fromUtf8(m_engineError).trimmed();
+            m_engineError.clear();
+            qInfo().noquote() << "hurutube: the engine ended the stream as an error"
+                              << (said.isEmpty() ? QStringLiteral("(no reason given)") : said)
+                              << "| host:" << QUrl(m_currentUrl).host()
+                              << "| retried:" << m_retried;
             // A dead pre-resolved URL is the likeliest cause, and it is worth
             // one slow retry rather than an error the user cannot act on.
             if (!m_retried && !m_currentUrl.isEmpty()) {
@@ -1097,7 +1110,8 @@ void Player::handleLine(const QByteArray &line)
                 return;
             }
             // Say what went wrong rather than looking like a finished video.
-            setError(tr("mpv could not play that video"));
+            setError(tr("mpv could not play that video%1")
+                         .arg(said.isEmpty() ? QString() : QStringLiteral(": ") + said));
             m_playing = false;
             emit stateChanged();
         }
