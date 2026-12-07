@@ -22,9 +22,12 @@ namespace Restart {
 
 // Stops `process` if it is running and starts it again with the given arguments.
 // `who` is only for the warning. `waitMs` is how long to wait for a forced kill to
-// be reaped (tests pass 0 to reach the deferred path deliberately).
+// be reaped (tests pass 0 to reach the deferred path deliberately). `onStart` runs
+// immediately before each start, deferred ones included: it is how a caller records
+// WHICH request a process was started for, which a late start cannot otherwise know.
 inline void process(QProcess &process, const QString &program, const QStringList &arguments,
-                    const QString &who, int waitMs = 1500)
+                    const QString &who, int waitMs = 1500,
+                    const std::function<void()> &onStart = {})
 {
     if (process.state() != QProcess::NotRunning) {
         // Ask first -- yt-dlp and mpv both exit cleanly on SIGTERM -- then insist.
@@ -35,6 +38,8 @@ inline void process(QProcess &process, const QString &program, const QStringList
         }
     }
     if (process.state() == QProcess::NotRunning) {
+        if (onStart)
+            onStart();
         process.start(program, arguments);
         return;
     }
@@ -43,9 +48,12 @@ inline void process(QProcess &process, const QString &program, const QStringList
                          << "was still running after a kill; its restart is deferred"
                             " (so the request is not dropped)";
     QObject::connect(&process, &QProcess::finished, &process,
-                     [&process, program, arguments] {
-                         if (process.state() == QProcess::NotRunning)
+                     [&process, program, arguments, onStart] {
+                         if (process.state() == QProcess::NotRunning) {
+                             if (onStart)
+                                 onStart();
                              process.start(program, arguments);
+                         }
                      },
                      Qt::SingleShotConnection);
 }

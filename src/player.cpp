@@ -11,7 +11,10 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonValue>
+#include <QNetworkReply>
+#include <QNetworkRequest>
 #include <QStandardPaths>
+#include <QUrl>
 
 #include <csignal>
 #include <unistd.h>
@@ -132,10 +135,22 @@ Player::Player(QObject *parent, const QString &mpvBinary, const QString &socketP
             [this](int code, QProcess::ExitStatus status) {
                 const QByteArray output = m_resolveOutput;
                 m_resolveOutput.clear();
-                const QString url = m_resolving;
-                m_resolving.clear();
-                if (url.isEmpty())
+                // The URL this process was STARTED for -- not the one the app wants
+                // now. A presolve stopped because a row was clicked exits here, and
+                // reporting that as the row's own answer is what measured out as a
+                // burned cookie retry, a play dropped onto mpv's slow extraction, and
+                // (on a clean exit) the old video's stream cached under the new URL.
+                const QString url = m_resolveOwner;
+                m_resolveOwner.clear();
+                const bool discarded = m_discardedResolve;
+                m_discardedResolve = false;
+                if (url.isEmpty() || discarded)
                     return;
+                // A newer request already owns the resolver: this answer is stale.
+                if (!m_resolving.isEmpty() && m_resolving != url) {
+                    resolveNextInQueue();
+                    return;
+                }
                 const QStringList lines = QString::fromUtf8(output).split(QLatin1Char('\n'),
                                                                          Qt::SkipEmptyParts);
                 if (status != QProcess::NormalExit || code != 0 || lines.isEmpty()) {
@@ -152,19 +167,11 @@ Player::Player(QObject *parent, const QString &mpvBinary, const QString &socketP
                     // both fail the video falls to mpv's own extraction.
                     if (m_cookieRetryTried && hasCookieSource()) {
                         m_cookieRetryTried = false;
-                        m_resolving = url;
-                        Restart::process(m_resolve, QStringLiteral("yt-dlp"),
-                                         resolveArguments(url, false),
-                                         QStringLiteral("the anonymous retry"));
+                        m_clientStep = 0;      // the whole ladder, anonymously this time
+                        startClient(url);
                         return;
                     }
-                    // Our own resolve failed. Hand it to mpv -- but only after
-                    // killing ours, or this becomes the two-extractions case the
-                    // whole design exists to avoid.
-                    if (m_awaitingPlay && m_pendingPlay.url == url)
-                        fallBackToMpv();
-                    emit resolved(url, false);
-                    resolveNextInQueue();
+                    giveUpResolving(url);
                     return;
                 }
                 Resolves::Entry entry;
@@ -175,25 +182,13 @@ Player::Player(QObject *parent, const QString &mpvBinary, const QString &socketP
                 entry.stamp = QDateTime::currentSecsSinceEpoch();
                 entry.cookies = m_cookieRetryTried;
                 if (entry.video.isEmpty()) {
-                    if (m_awaitingPlay && m_pendingPlay.url == url)
-                        fallBackToMpv();
-                    emit resolved(url, false);
-                    resolveNextInQueue();
+                    // Not this client's video: the next rung may still have formats
+                    // even when this one answers with nothing.
+                    startClient(url);
                     return;
                 }
-                m_cache.insert(url, entry);
-                if (m_awaitingPlay && m_pendingPlay.url == url) {
-                    // The row the user is waiting for is ready: start it from the
-                    // direct URL now. This is the ~1 s path, and the reason the
-                    // app never lets mpv extract the same video alongside us.
-                    m_playTimeout.stop();
-                    m_awaitingPlay = false;
-                    m_pendingPlay = {};
-                    emit resolvingChanged();
-                    playResolved(entry);
-                }
-                emit resolved(url, true);
-                resolveNextInQueue();
+                // Resolved is not playable: ask the URL itself before mpv sees it.
+                probeResolved(url, entry);
             });
 }
 
@@ -205,6 +200,11 @@ void Player::start()
 Player::~Player()
 {
     m_shuttingDown = true;
+    if (m_probeReply) {
+        m_probeReply->abort();
+        m_probeReply->deleteLater();
+        m_probeReply = nullptr;
+    }
     if (m_resolve.state() != QProcess::NotRunning) {
         m_resolve.kill();
         m_resolve.waitForFinished(500);
@@ -347,7 +347,12 @@ void Player::startEngine()
     // one that can. Cookies reach a video through the app's own resolve, after an
     // anonymous attempt has failed, and then mpv gets a direct URL anyway.
     // Without a JS runtime YouTube extraction degrades to images only.
-    args << QStringLiteral("--ytdl-raw-options=%1").arg(QStringLiteral("js-runtimes=node"));
+    // The client matters as much as the runtime: the default client's URLs are the
+    // ones YouTube refuses to anything but yt-dlp (clientLadder()), so the last
+    // resort asks the same client the app trusts instead of repeating the failure
+    // that got it here.
+    args << QStringLiteral("--ytdl-raw-options=%1")
+                .arg(QStringLiteral("js-runtimes=node,extractor-args=youtube:player_client=web_embedded"));
 
     m_process.start(m_mpv, args);
     if (!m_process.waitForStarted(3000)) {
@@ -557,19 +562,147 @@ void Player::resolveNextInQueue()
 // which would silently hand playback to mpv's own, much slower extraction.
 void Player::startResolve(const QString &url, bool withCookies)
 {
-    m_resolveOutput.clear();
-    m_resolving = url;
     // Anonymous first, always: see resolveArguments(). Cookies are the fallback,
     // and this flag is what stops the fallback from retrying itself.
     m_cookieRetryTried = withCookies;
-    Restart::process(m_resolve, QStringLiteral("yt-dlp"), resolveArguments(url, withCookies),
-                     QStringLiteral("the resolver"));
+    m_clientStep = 0;
+    startClient(url);
 }
 
-QStringList Player::resolveArguments(const QString &url, bool withCookies) const
+// One rung of clientLadder(), and the only place yt-dlp is started for a resolve.
+void Player::startClient(const QString &url)
+{
+    const QStringList ladder = clientLadder();
+    if (m_clientStep >= ladder.size()) {
+        giveUpResolving(url);
+        return;
+    }
+    const QString client = ladder.at(m_clientStep);
+    ++m_clientStep;
+
+    // Stop the previous resolve BEFORE this request names itself: from here on
+    // everything that old process says is about a request nobody is waiting for, so
+    // its exit must not be read as this request's answer (see m_resolveOwner).
+    if (m_resolve.state() != QProcess::NotRunning) {
+        m_discardedResolve = true;
+        m_resolve.terminate();
+        if (!m_resolve.waitForFinished(400)) {
+            m_resolve.kill();
+            m_resolve.waitForFinished(1500);
+        }
+    }
+
+    m_resolveOutput.clear();
+    Restart::process(m_resolve, QStringLiteral("yt-dlp"), resolveArguments(url, m_cookieRetryTried, client),
+                     QStringLiteral("the resolver"), 1500,
+                     [this, url] {
+                         m_resolveOwner = url;
+                         m_resolving = url;
+                     });
+}
+
+QStringList Player::clientLadder()
+{
+    // Quality first: the default client is the only rung that hands out separate
+    // video and audio streams, so a video whose URLs ARE fetchable plays as well as
+    // it ever did. The others exist because a printed URL is not a URL mpv can open
+    // -- see the note in player.h. Measured 2026-12-07 on the videos that would not
+    // play: default client 403 to mpv/ffmpeg/curl, web_embedded 1080p h264+aac that
+    // mpv played, tv_simply 360p.
+    return {QString(), QStringLiteral("web_embedded"), QStringLiteral("tv_simply")};
+}
+
+// One request that answers "can anything but yt-dlp actually fetch this?" HEAD, so
+// nothing is downloaded: a fetcher that will be refused is refused at the headers.
+void Player::probeResolved(const QString &url, const Resolves::Entry &entry)
+{
+    if (m_probeReply) {
+        m_probeReply->abort();
+        m_probeReply->deleteLater();
+        m_probeReply = nullptr;
+    }
+    m_probeUrl = url;
+    m_probeEntry = entry;
+
+    QNetworkRequest request{QUrl(entry.video)};
+    // Bounded: a probe must never be the reason a play waits, and the play timeout
+    // behind it is 60 s.
+    request.setTransferTimeout(4000);
+    QNetworkReply *reply = m_probe.head(request);
+    m_probeReply = reply;
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        if (reply != m_probeReply) {   // superseded or aborted: its answer is stale
+            reply->deleteLater();
+            return;
+        }
+        m_probeReply = nullptr;
+        reply->deleteLater();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QString url = m_probeUrl;
+        if (status == 200 || status == 206 || status == 302 || status == 303) {
+            acceptResolved(m_probeEntry);
+            return;
+        }
+        // The URL is dead for everything but yt-dlp: move down the ladder instead of
+        // handing mpv a stream it can never open (which is exactly what "it will not
+        // play" looked like -- a successful resolve and a 403 in the engine).
+        qInfo().noquote() << "hurutube: client" << m_clientStep << "gave a URL that answers"
+                          << (status > 0 ? QString::number(status) : reply->errorString())
+                          << "-- trying the next one";
+        if (!m_resolving.isEmpty() && m_resolving != url)
+            return;                    // a newer request owns the resolver now
+        startClient(url);
+    });
+}
+
+// The probe said yes: cache it, and start it if a play is waiting on it.
+void Player::acceptResolved(const Resolves::Entry &entry)
+{
+    const QString url = m_probeUrl;
+    m_probeUrl.clear();
+    if (!m_resolving.isEmpty() && m_resolving != url) {
+        resolveNextInQueue();
+        return;
+    }
+    m_resolving.clear();
+    m_cache.insert(url, entry);
+    if (m_awaitingPlay && m_pendingPlay.url == url) {
+        // The row the user is waiting for is ready: start it from the
+        // direct URL now. This is the ~1 s path, and the reason the
+        // app never lets mpv extract the same video alongside us.
+        m_playTimeout.stop();
+        m_awaitingPlay = false;
+        m_pendingPlay = {};
+        emit resolvingChanged();
+        playResolved(entry);
+    }
+    emit resolved(url, true);
+    resolveNextInQueue();
+}
+
+// Out of clients and out of the anonymous retry: mpv gets the plain URL, but only
+// after our own resolve is gone, or this becomes the two-extractions case the whole
+// design exists to avoid.
+void Player::giveUpResolving(const QString &url)
+{
+    if (m_resolving == url)
+        m_resolving.clear();
+    if (m_awaitingPlay && m_pendingPlay.url == url)
+        fallBackToMpv();
+    emit resolved(url, false);
+    resolveNextInQueue();
+}
+
+QStringList Player::resolveArguments(const QString &url, bool withCookies,
+                                     const QString &client) const
 {
     QStringList arguments{QStringLiteral("-g"), QStringLiteral("--no-warnings"),
                           QStringLiteral("-f"), formatSelector()};
+    // Which client asked decides whether the URL can be fetched at all, so it is
+    // stated explicitly rather than left to yt-dlp's default (clientLadder()).
+    if (!client.isEmpty())
+        arguments << QStringLiteral("--extractor-args")
+                  << QStringLiteral("youtube:player_client=%1").arg(client);
     if (withCookies) {
         if (!m_cookiesFile.isEmpty())
             arguments << QStringLiteral("--cookies") << m_cookiesFile;
@@ -626,7 +759,7 @@ void Player::play(const QString &url, double startSeconds, const QString &title)
         emit resolvingChanged();
     }
     m_playTimeout.start(kPlayResolveTimeoutMs);
-    if (m_resolving == url && m_resolve.state() != QProcess::NotRunning)
+    if (m_resolving == url && (m_resolve.state() != QProcess::NotRunning || m_probeReply))
         return;            // already on its way: just wait for it
     startResolve(url, hasCookieSource());   // otherwise this row wins the race
 }
@@ -663,11 +796,18 @@ void Player::playResolved(const Resolves::Entry &entry)
 // that two extractions never run together.
 void Player::fallBackToMpv()
 {
+    if (m_probeReply) {
+        m_probeReply->abort();
+        m_probeReply->deleteLater();
+        m_probeReply = nullptr;
+    }
     if (m_resolve.state() != QProcess::NotRunning) {
+        m_discardedResolve = true;
         m_resolve.kill();
         m_resolve.waitForFinished(2000);
     }
     m_resolving.clear();
+    m_resolveOwner.clear();
     m_playTimeout.stop();
     const bool wasAwaiting = m_awaitingPlay;
     const QString url = m_pendingPlay.url;

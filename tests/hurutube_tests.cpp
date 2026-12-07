@@ -14,6 +14,7 @@
 #include "config.h"
 #include "cookies.h"
 #include "history.h"
+#include "player.h"
 #include "restartprocess.h"
 #include "resolves.h"
 #include "search.h"
@@ -54,6 +55,8 @@ private slots:
     void restartReplacesARunningProcess();
     void restartStartsDirectlyWhenNothingIsRunning();
     void restartDoesNotWarnWhenItCanJustStart();
+    void restartTellsItsCallerWhichProcessItStarted();
+    void clientLadderIsQualityFirstAndEndsInAFetchableClient();
     void codecConfigWordsAreRead();
     void autoplayFlagIsReadAndDefaultsToOn();
     void themePixelFamilyFallsBackWithoutAGui();
@@ -479,6 +482,32 @@ void HurutubeTests::restartDoesNotWarnWhenItCanJustStart()
     QVERIFY(process.waitForFinished(5000));
     qInstallMessageHandler(nullptr);
     QCOMPARE(g_warnings.size(), 0);
+}
+
+void HurutubeTests::restartTellsItsCallerWhichProcessItStarted()
+{
+    // A start can happen later than the call (the deferred path), and the caller has
+    // to know WHICH request the process is now running for -- the URL it was started
+    // with, not the one the app wanted a moment ago.
+    QProcess process;
+    int started = 0;
+    Restart::process(process, QStringLiteral("/usr/bin/echo"), {QStringLiteral("hooked")},
+                     QStringLiteral("the test"), 1500, [&started] { ++started; });
+    QVERIFY(process.waitForFinished(5000));
+    QCOMPARE(started, 1);
+}
+
+void HurutubeTests::clientLadderIsQualityFirstAndEndsInAFetchableClient()
+{
+    // The default client is the only one that hands out separate video and audio, so
+    // it is tried first; the rest exist because YouTube refuses its URLs to anything
+    // but yt-dlp (a successful resolve and a 403 in the engine looked exactly like
+    // "it will not play"). The ladder must never be empty, or every play would fall
+    // straight to mpv's own, much slower extraction.
+    const QStringList ladder = Player::clientLadder();
+    QVERIFY(ladder.size() >= 2);
+    QVERIFY(ladder.first().isEmpty());                       // yt-dlp's default client
+    QCOMPARE(ladder.at(1), QStringLiteral("web_embedded"));   // 1080p, fetchable
 }
 
 void HurutubeTests::codecConfigWordsAreRead()

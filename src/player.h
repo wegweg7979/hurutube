@@ -3,10 +3,13 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QLocalSocket>
+#include <QNetworkAccessManager>
 #include <QObject>
 #include <QProcess>
 #include <QString>
 #include <QTimer>
+
+#include <functional>
 
 #include "codec.h"
 #include "resolves.h"
@@ -160,6 +163,9 @@ signals:
     void resolved(const QString &url, bool ok);
 
 private:
+    // The test asserts the ladder's shape: it is configuration, not state, so it
+    // needs no public surface.
+    friend class HurutubeTests;
     void startEngine();
     // Terminate a *running* engine and start a fresh one with the new command line.
     // The wait is not cosmetic: if mpv has not finished dying inside it,
@@ -198,7 +204,34 @@ private:
     // no formats at all to the clients yt-dlp uses (measured: 37 formats
     // anonymously against 0 signed in), so cookies-first, anonymous-second is
     // never the dead path either way.
-    QStringList resolveArguments(const QString &url, bool withCookies) const;
+    //
+    // `client` is one rung of clientLadder(); empty means yt-dlp's default
+    // client. The client matters because the URL a resolve prints is not proof
+    // it can be fetched: see clientLadder().
+    QStringList resolveArguments(const QString &url, bool withCookies,
+                                 const QString &client) const;
+
+    // Which yt-dlp clients to try, in order, for ONE resolve. A resolved URL is a
+    // claim, not a fact: YouTube refuses the default (web) client's media URLs to
+    // anything that is not yt-dlp -- measured 2026-12-07, mpv, ffmpeg and curl all
+    // got 403 with and without the session cookies, while yt-dlp's own downloader
+    // fetched the same video at full speed -- so hurutube would resolve, hand mpv a
+    // dead URL, and show nothing at all. The ladder is quality-first (the default
+    // client still gives separate video+audio) and falls back to clients whose
+    // URLs ARE fetchable: web_embedded (1080p, combined h264+aac, measured playing
+    // in mpv) and tv_simply (360p, the last resort).
+    static QStringList clientLadder();
+
+    // Starts the resolve of `url` at the first rung with the cookies state given.
+    void startClient(const QString &url);
+    // One ranged/HEAD request: is this URL actually fetchable? A refusal moves the
+    // resolve to the next rung instead of to a dead player.
+    void probeResolved(const QString &url, const Resolves::Entry &entry);
+    // The probe said yes: cache it, and start it if a play is waiting.
+    void acceptResolved(const Resolves::Entry &entry);
+    // Out of rungs (and of the anonymous retry): hand the URL to mpv.
+    void giveUpResolving(const QString &url);
+
     bool hasCookieSource() const
     {
         return !m_cookiesFile.isEmpty() || !m_cookiesFromBrowser.isEmpty();
@@ -225,7 +258,24 @@ private:
 
     QProcess m_resolve;
     QByteArray m_resolveOutput;
+    // The URL the app is currently working on, and the URL the RUNNING process was
+    // started for. They differ for as long as it takes to stop a previous resolve:
+    // a presolve killed because a row was clicked must not have its exit delivered
+    // as that row's answer (measured consequence: the cookie retry burned for
+    // nothing and the play dropped onto mpv's slow extraction; on a clean exit the
+    // same mix-up would cache the old video's stream under the new URL).
     QString m_resolving;
+    QString m_resolveOwner;
+    // Set while the app itself stops a resolve: its exit says nothing about the
+    // request that is now waiting, so it is not an answer to anything.
+    bool m_discardedResolve = false;
+    // Which rung of clientLadder() the resolve in flight is on.
+    int m_clientStep = 0;
+    // The fetchability check between a resolve and a play (see clientLadder()).
+    QNetworkAccessManager m_probe;
+    QNetworkReply *m_probeReply = nullptr;
+    QString m_probeUrl;
+    Resolves::Entry m_probeEntry;
     // Direct URLs, now kept across runs: a fresh entry turns a 7-31 s resolve into
     // a 1 s start, and history replays are the common case (resolves.cpp).
     Resolves m_cache;
