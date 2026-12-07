@@ -13,7 +13,7 @@
 %global debug_package %{nil}
 
 Name:           hurutube
-Version:        0.1.9
+Version:        0.1.10
 Release:        1%{?dist}
 Summary:        A small YouTube player: search, watch, and no Shorts
 
@@ -94,6 +94,39 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/hurutube.desktop
 %{_datadir}/applications/hurutube.desktop
 
 %changelog
+* Mon Dec 07 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.10-1
+- Every network request owns its own answer. A second search -- two quick Enters,
+  or a search while the API credentials were still being fetched -- overwrote the
+  one reply pointer both handlers read, so one reply was killed unread (measured:
+  one of two searches silently produced nothing) and the other leaked; a handler
+  could also read a pointer that was already null. The older request is now
+  aborted and forgotten, its handler can no longer run, and the newest question
+  wins: measured, two different searches give exactly one answer, under the newer
+  heading. A channel or playlist listing stopped by the next one had the same
+  shape one level down -- its exit was reported as the new request's failure
+  ("could not list Channel videos", then the 60 rows it was about to produce) --
+  so the process now records which listing it was started for, the rule player.cpp
+  already applies to resolves.
+- Quitting while a search was in flight no longer crashes. ~Search aborted its
+  reply and called deleteLater() from the destructor, the exact call ~Player was
+  rewritten to avoid: measured SIGSEGV inside QObject::deleteLater from
+  Search::~Search, core dumped, on the first instance. It disconnects, aborts and
+  drops the pointer now.
+- The transport clock is updated once a second instead of once a frame. mpv
+  reports time-pos per frame (measured 61 a second on a 60 fps video) and every
+  one was parsed and re-emitted to the window for a clock that prints whole
+  seconds; measured 61.3 reports/s at the socket against 1.03 emits/s in the
+  window. The full-precision position is still what history records.
+- history.json is not rewritten for a position that has not moved. The window
+  saves the position every five seconds, and a paused video kept rewriting the
+  file -- and re-emitting changed() to every list bound to it -- for as long as it
+  stayed open.
+- The home list fills in as the feeds land, one update per reply, instead of once
+  at the end of the batch: with a 15 s feed timeout the old shape held the whole
+  list back for the slowest channel. Measured over 12 real subscriptions: 12
+  updates in 350 ms, 15 to 174 videos, one cache write. Because that makes the
+  refill run per reply, it keeps the selected row and the scroll position instead
+  of pulling the list back to the top.
 * Thu Dec 03 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.9-1
 - Autoplay is a toggle instead of a rule. A video that reached its end always
   started the next row with no way to stop it; now N, or the footer's Autoplay
