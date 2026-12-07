@@ -202,9 +202,16 @@ ApplicationWindow {
         for (let i = 0; i < rows.length; ++i)
             results.append(rows[i])
         list.currentIndex = rows.length > 0 ? 0 : -1
-        window.setStatus(rows.length === 1
-                         ? qsTr("%1 video from your channels").arg(rows.length)
-                         : qsTr("%1 videos from your channels").arg(rows.length), false)
+        // With a refresh budget the list is deliberately a slice of the channels,
+        // so the status line says how much of the set is behind it.
+        const read = feeds.channelsRead
+        if (read < subscriptions.count)
+            window.setStatus(qsTr("%1 videos · %2 of %3 channels read")
+                             .arg(rows.length).arg(read).arg(subscriptions.count), false)
+        else
+            window.setStatus(rows.length === 1
+                             ? qsTr("%1 video from your channels").arg(rows.length)
+                             : qsTr("%1 videos from your channels").arg(rows.length), false)
         window.presolveCurrent()
     }
 

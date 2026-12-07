@@ -24,13 +24,19 @@ class Feeds : public QObject {
     Q_OBJECT
     Q_PROPERTY(QVariantList videos READ videos NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    // How many of the followed channels this app has a feed for: with a budget the
+    // list is always a little behind the full set, and the status line says so.
+    Q_PROPERTY(int channelsRead READ channelsRead NOTIFY changed)
 
 public:
-    explicit Feeds(QObject *parent = nullptr, const QString &ytdlpBinary = {});
+    // `cachePath` is injectable so the tests need no real state directory.
+    explicit Feeds(QObject *parent = nullptr, const QString &ytdlpBinary = {},
+                   const QString &cachePath = {});
     ~Feeds() override;
 
     QVariantList videos() const { return m_videos; }
     bool busy() const;
+    int channelsRead() const { return m_cache.size(); }
 
     // How long a channel's feed is reused before it is fetched again. Opening the
     // pane more often than this costs nothing; R forces it.
@@ -38,12 +44,25 @@ public:
     // A merged list nobody scrolls past; the store keeps every channel, the list
     // keeps what can be reached.
     static constexpr int kMaxVideos = 200;
+    // How many feeds one ordinary open fetches. With a hundred subscriptions a full
+    // sweep is 100 requests for a list that only shows the newest 200 videos, so the
+    // budget walks the channels oldest-first instead: every open tops up a slice,
+    // several opens cover everything, and R still forces a full sweep.
+    static constexpr int kRefreshBudget = 12;
 
     // One feed reply to the app's row maps. Static and pure, so it is tested
     // against the reply saved in tests/fixtures with no network at all.
     static QVariantList parse(const QByteArray &xml, const QString &channelId,
                               const QString &channelTitle, qint64 now = 0);
     static QString feedUrlFor(const QString &channelId);
+    // Which channels one refresh should fetch, oldest-checked first, capped at
+    // `budget` (0 = no cap). Pure, so the budget rule is tested without a network.
+    static QStringList pickForRefresh(const QVariantList &channels,
+                                      const QHash<QString, qint64> &fetchedAt,
+                                      bool force, int budget, qint64 now = 0);
+    // The on-disk shape of the cache: { id: {fetched, title, rows:[…]} }.
+    static QVariantMap parseCache(const QByteArray &json);
+    static QByteArray serializeCache(const QVariantMap &channels);
     // "3 hours ago" from a feed's ISO 8601 stamp. Pure.
     static QString relativeFrom(qint64 epoch, qint64 now = 0);
 
@@ -72,8 +91,11 @@ private:
     void fetchNext();
     void handleChannelReply(QNetworkReply *reply, const QString &channelId);
     void rebuild();
+    void load();
+    void save();
 
     QNetworkAccessManager m_net;
+    QString m_path;
     QHash<QString, Cached> m_cache;
     QStringList m_queue;
     int m_inFlight = 0;

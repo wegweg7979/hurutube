@@ -76,6 +76,8 @@ private slots:
     void subscriptionsLearnTheChannelName();
     void subscriptionsChannelIdsAreRecognised();
     void feedRowsComeFromTheRealReply();
+    void feedRefreshWalksTheChannelsOldestFirst();
+    void feedCacheSurvivesARestart();
 
 private:
     static QByteArray fixture(const QString &name)
@@ -977,6 +979,91 @@ void HurutubeTests::feedRowsComeFromTheRealReply()
     QCOMPARE(Feeds::relativeFrom(now - 2 * 86400, now), QStringLiteral("2 d ago"));
 }
 
+// With a hundred subscriptions a full sweep is a hundred requests for a list that
+// shows the newest 200 videos. The budget walks the channels oldest-checked first,
+// so repeated opens cover the whole set and no channel is starved.
+void HurutubeTests::feedRefreshWalksTheChannelsOldestFirst()
+{
+    const qint64 now = 1800000000;
+    QVariantList channels;
+    for (int i = 0; i < 20; ++i) {
+        QVariantMap channel;
+        channel.insert(QStringLiteral("id"), QStringLiteral("UC%1").arg(i, 22, 10, QLatin1Char('0')));
+        channels.append(channel);
+    }
+    // Channel 3 was read a minute ago, channel 4 half an hour ago, the rest never.
+    QHash<QString, qint64> fetchedAt;
+    fetchedAt.insert(QStringLiteral("UC%1").arg(3, 22, 10, QLatin1Char('0')), now - 60);
+    fetchedAt.insert(QStringLiteral("UC%1").arg(4, 22, 10, QLatin1Char('0')), now - 1800);
+
+    const QStringList picked = Feeds::pickForRefresh(channels, fetchedAt, false, 3, now);
+    QCOMPARE(picked.size(), 3);
+    // Never-fetched channels come first -- their order among themselves is
+    // whatever the sort produces, so the test asserts the property, not the ids --
+    // and a channel read a minute ago is fresh enough to leave alone this time.
+    for (const QString &id : picked)
+        QCOMPARE(fetchedAt.value(id, 0), 0);
+    QVERIFY(!picked.contains(QStringLiteral("UC%1").arg(3, 22, 10, QLatin1Char('0'))));
+
+    // Next open: those three are stamped now, so the slice moves on to the ones
+    // still unread (they are all still ahead of the half-hour-old channel).
+    for (const QString &id : picked)
+        fetchedAt.insert(id, now);
+    const QStringList next = Feeds::pickForRefresh(channels, fetchedAt, false, 3, now);
+    for (const QString &id : picked)
+        QVERIFY(!next.contains(id));
+
+    // Without a cap the order is the rule on show: every never-read channel first,
+    // the half-hour-old one last, and the minute-old one not at all.
+    const QStringList all = Feeds::pickForRefresh(channels, fetchedAt, false, 0, now);
+    QCOMPARE(all.size(), 16);   // 20 minus the four now fresh (three just read, one a minute old)
+    QCOMPARE(all.last(), QStringLiteral("UC%1").arg(4, 22, 10, QLatin1Char('0')));
+    QVERIFY(!all.contains(QStringLiteral("UC%1").arg(3, 22, 10, QLatin1Char('0'))));
+
+    // A forced sweep ignores both freshness and the budget.
+    QCOMPARE(Feeds::pickForRefresh(channels, fetchedAt, true, 0, now).size(), 20);
+}
+
+// The cache is the list the next open greets you with, so it has to survive a
+// restart -- and a row without an id is not worth carrying.
+void HurutubeTests::feedCacheSurvivesARestart()
+{
+    QTemporaryDir home;
+    QVERIFY(home.isValid());
+    const QString path = home.path() + QStringLiteral("/feeds.json");
+
+    QVariantMap row;
+    row.insert(QStringLiteral("id"), QStringLiteral("OdjOdxEkZEU"));
+    row.insert(QStringLiteral("title"), QStringLiteral("What the hell is going on.."));
+    row.insert(QStringLiteral("url"), QStringLiteral("https://www.youtube.com/watch?v=OdjOdxEkZEU"));
+    QVariantMap broken;
+    broken.insert(QStringLiteral("title"), QStringLiteral("no id, no row"));
+
+    QVariantMap channels;
+    QVariantMap entry;
+    entry.insert(QStringLiteral("fetched"), double(1796665000));
+    entry.insert(QStringLiteral("title"), QStringLiteral("Asmongold TV"));
+    entry.insert(QStringLiteral("rows"), QVariantList{row, broken});
+    channels.insert(QStringLiteral("UCQeRaTukNYft1_6AZPACnog"), entry);
+
+    const QVariantMap parsed = Feeds::parseCache(Feeds::serializeCache(channels));
+    QCOMPARE(parsed.size(), 1);
+    QCOMPARE(parsed.value(QStringLiteral("UCQeRaTukNYft1_6AZPACnog")).toMap()
+                 .value(QStringLiteral("rows")).toList().size(), 2);
+
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(Feeds::serializeCache(channels));
+    file.close();
+
+    Feeds feeds(nullptr, QString(), path);
+    QCOMPARE(feeds.channelsRead(), 1);
+    QCOMPARE(feeds.videos().size(), 1);   // the id-less row was dropped
+    QCOMPARE(feeds.videos().at(0).toMap().value(QStringLiteral("id")).toString(),
+             QStringLiteral("OdjOdxEkZEU"));
+}
+
 QTEST_GUILESS_MAIN(HurutubeTests)
+
 
 #include "hurutube_tests.moc"

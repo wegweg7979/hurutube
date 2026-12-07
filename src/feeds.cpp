@@ -5,10 +5,16 @@
 #include "subscriptions.h"
 
 #include <QDateTime>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QNetworkReply>
 #include <QNetworkRequest>
+#include <QSaveFile>
+#include <QStandardPaths>
 #include <QUrl>
 #include <QXmlStreamReader>
 
@@ -26,8 +32,16 @@ constexpr int kIdLength = 11;
 
 }  // namespace
 
-Feeds::Feeds(QObject *parent, const QString &ytdlpBinary)
-    : QObject(parent), m_ytdlp(ytdlpBinary.isEmpty() ? QStringLiteral("yt-dlp") : ytdlpBinary)
+Feeds::Feeds(QObject *parent, const QString &ytdlpBinary, const QString &cachePath)
+    : QObject(parent),
+      m_path(cachePath.isEmpty()
+                 // Beside history.json and subscriptions.json: the feeds are this
+                 // app's own state, and keeping them means an open shows the last
+                 // known list immediately instead of an empty window.
+                 ? QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation)
+                       + QStringLiteral("/hurutube/feeds.json")
+                 : cachePath),
+      m_ytdlp(ytdlpBinary.isEmpty() ? QStringLiteral("yt-dlp") : ytdlpBinary)
 {
     // The one place yt-dlp is involved in subscriptions: a handle carries no
     // channel id, and a feed URL cannot be built without one.
@@ -56,6 +70,7 @@ Feeds::Feeds(QObject *parent, const QString &ytdlpBinary)
                 }
                 emit channelResolved(Subscriptions::channelIdFrom(id), title);
             });
+    load();
 }
 
 Feeds::~Feeds()
@@ -189,24 +204,109 @@ QVariantList Feeds::parse(const QByteArray &xml, const QString &channelId,
 
 void Feeds::refresh(const QVariantList &channels, bool force)
 {
-    const qint64 now = QDateTime::currentSecsSinceEpoch();
-    m_queue.clear();
-    for (const QVariant &value : channels) {
-        const QVariantMap channel = value.toMap();
-        const QString id = channel.value(QStringLiteral("id")).toString();
-        if (id.isEmpty())
-            continue;
-        const auto it = m_cache.constFind(id);
-        if (!force && it != m_cache.constEnd() && now - it->fetched < kTtlSeconds)
-            continue;
-        m_queue.append(id);
-    }
+    QHash<QString, qint64> fetchedAt;
+    fetchedAt.reserve(m_cache.size());
+    for (auto it = m_cache.constBegin(); it != m_cache.constEnd(); ++it)
+        fetchedAt.insert(it.key(), it->fetched);
+
+    // A forced refresh is the user asking for everything; an ordinary one is a
+    // slice, oldest-checked first (see kRefreshBudget).
+    m_queue = pickForRefresh(channels, fetchedAt, force, force ? 0 : kRefreshBudget);
     if (m_queue.isEmpty()) {
         rebuild();
         return;
     }
     emit busyChanged();
     fetchNext();
+}
+
+QStringList Feeds::pickForRefresh(const QVariantList &channels,
+                                  const QHash<QString, qint64> &fetchedAt,
+                                  bool force, int budget, qint64 now)
+{
+    const qint64 reference = now > 0 ? now : QDateTime::currentSecsSinceEpoch();
+    QStringList stale;
+    for (const QVariant &value : channels) {
+        const QString id = value.toMap().value(QStringLiteral("id")).toString();
+        if (id.isEmpty())
+            continue;
+        const qint64 at = fetchedAt.value(id, 0);
+        // Fresh enough to reuse -- unless this is a forced sweep.
+        if (!force && at > 0 && reference - at < kTtlSeconds)
+            continue;
+        stale.append(id);
+    }
+    // Never-fetched (0) first, then the least recently read: repeated opens cover
+    // the whole set, and no channel can be starved by the budget.
+    std::sort(stale.begin(), stale.end(), [&fetchedAt](const QString &a, const QString &b) {
+        return fetchedAt.value(a, 0) < fetchedAt.value(b, 0);
+    });
+    if (budget > 0 && stale.size() > budget)
+        stale = stale.mid(0, budget);
+    return stale;
+}
+
+QVariantMap Feeds::parseCache(const QByteArray &json)
+{
+    const QJsonObject root = QJsonDocument::fromJson(json).object();
+    return root.value(QStringLiteral("channels")).toObject().toVariantMap();
+}
+
+QByteArray Feeds::serializeCache(const QVariantMap &channels)
+{
+    QJsonObject root;
+    root.insert(QStringLiteral("version"), 1);
+    root.insert(QStringLiteral("channels"), QJsonObject::fromVariantMap(channels));
+    return QJsonDocument(root).toJson(QJsonDocument::Compact);
+}
+
+void Feeds::load()
+{
+    QFile file(m_path);
+    if (!file.exists() || !file.open(QIODevice::ReadOnly))
+        return;
+    const QVariantMap channels = parseCache(file.readAll());
+    for (auto it = channels.constBegin(); it != channels.constEnd(); ++it) {
+        const QVariantMap entry = it.value().toMap();
+        Cached cached;
+        cached.fetched = qint64(entry.value(QStringLiteral("fetched")).toDouble());
+        cached.title = entry.value(QStringLiteral("title")).toString();
+        for (const QVariant &row : entry.value(QStringLiteral("rows")).toList()) {
+            const QVariantMap map = row.toMap();
+            // A row without an id or a URL cannot be played: drop it here rather
+            // than hand the list something that does nothing.
+            if (map.value(QStringLiteral("id")).toString().size() != kIdLength)
+                continue;
+            cached.rows.append(row);
+        }
+        if (!cached.rows.isEmpty())
+            m_cache.insert(it.key(), cached);
+    }
+    if (!m_cache.isEmpty())
+        rebuild();
+}
+
+void Feeds::save()
+{
+    if (m_path.isEmpty())
+        return;
+    QVariantMap channels;
+    for (auto it = m_cache.constBegin(); it != m_cache.constEnd(); ++it) {
+        QVariantMap entry;
+        entry.insert(QStringLiteral("fetched"), double(it->fetched));
+        entry.insert(QStringLiteral("title"), it->title);
+        entry.insert(QStringLiteral("rows"), it->rows);
+        channels.insert(it.key(), entry);
+    }
+    QDir().mkpath(QFileInfo(m_path).absolutePath());
+    QSaveFile file(m_path);
+    if (!file.open(QIODevice::WriteOnly)) {
+        qWarning("feeds: cannot write %s", qPrintable(m_path));
+        return;
+    }
+    file.write(serializeCache(channels));
+    if (!file.commit())
+        qWarning("feeds: cannot commit %s", qPrintable(m_path));
 }
 
 void Feeds::fetchNext()
@@ -259,6 +359,9 @@ void Feeds::handleChannelReply(QNetworkReply *reply, const QString &channelId)
     fetchNext();
     if (m_inFlight == 0 && m_queue.isEmpty()) {
         rebuild();
+        // One write per refresh, not one per channel: the cache is the list that
+        // will greet the next open.
+        save();
         emit busyChanged();
     }
 }
