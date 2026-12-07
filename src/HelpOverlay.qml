@@ -63,6 +63,8 @@ Rectangle {
                     { "keys": "V", "what": qsTr("cycle codec — auto, H.264, VP9, AV1 (this session)") },
                     { "keys": "N", "what": qsTr("play the next row when a video ends (this session)") },
                     { "keys": "Ctrl+H", "what": qsTr("what you have watched") },
+                    { "keys": "S", "what": qsTr("follow the channel behind the highlighted row") },
+                    { "keys": "Ctrl+S", "what": qsTr("new videos from the channels you follow") },
                     { "keys": "Esc", "what": qsTr("close this, or clear the search box") },
                     { "keys": "Q", "what": qsTr("quit") }
                 ]

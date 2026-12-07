@@ -13,11 +13,13 @@
 #include "codec.h"
 #include "config.h"
 #include "cookies.h"
+#include "feeds.h"
 #include "history.h"
 #include "player.h"
 #include "restartprocess.h"
 #include "resolves.h"
 #include "search.h"
+#include "subscriptions.h"
 #include "theme.h"
 
 // Captures warnings so a test can assert that a fix is quiet when it should be.
@@ -70,6 +72,10 @@ private slots:
     void resolvesDropExpiredEntriesOnLoad();
     void resolvesIgnoreACorruptFile();
     void resolvesCapWhatTheyKeepAndForgetOnDemand();
+    void subscriptionsAddDedupeAndPersist();
+    void subscriptionsLearnTheChannelName();
+    void subscriptionsChannelIdsAreRecognised();
+    void feedRowsComeFromTheRealReply();
 
 private:
     static QByteArray fixture(const QString &name)
@@ -838,6 +844,137 @@ void HurutubeTests::themePixelFamilyFallsBackWithoutAGui()
 {
     const QString fallback = QStringLiteral("JetBrainsMono Nerd Font");
     QCOMPARE(Theme::pixelFamily(fallback), fallback);
+}
+
+// Subscription state is the user's own: it is written by the app, so the file has
+// to survive a restart, keep its order, and never carry the same channel twice.
+void HurutubeTests::subscriptionsAddDedupeAndPersist()
+{
+    QTemporaryDir home;
+    QVERIFY(home.isValid());
+    const QString path = home.path() + QStringLiteral("/subscriptions.json");
+    const QString first = QStringLiteral("UCQeRaTukNYft1_6AZPACnog");
+    const QString second = QStringLiteral("UC2xGfNqG3kK6b2rzPqAvN7w");
+
+    {
+        Subscriptions store(path);
+        QVERIFY(store.add(first, QStringLiteral("Asmongold TV")));
+        // Following the same channel twice is a no-op, not a second row.
+        QVERIFY(!store.add(first, QStringLiteral("Asmongold TV (again)")));
+        QVERIFY(store.add(second, QString()));
+        // Something that is not a channel id cannot build a feed URL.
+        QVERIFY(!store.add(QStringLiteral("not-a-channel"), QString()));
+        QCOMPARE(store.count(), 2);
+        QVERIFY(store.contains(first));
+        store.markSeen();
+        QVERIFY(store.lastLook() > 0);
+    }
+
+    // A second process reads it back: order kept (newest first), stamp kept.
+    Subscriptions reloaded(path);
+    QCOMPARE(reloaded.count(), 2);
+    QCOMPARE(reloaded.entries().at(0).toMap().value(QStringLiteral("id")).toString(), second);
+    QCOMPARE(reloaded.entries().at(1).toMap().value(QStringLiteral("title")).toString(),
+             QStringLiteral("Asmongold TV"));
+    QVERIFY(reloaded.lastLook() > 0);
+
+    reloaded.remove(second);
+    QCOMPARE(reloaded.count(), 1);
+
+    // A corrupt file is not worth refusing to start over.
+    QFile broken(path);
+    QVERIFY(broken.open(QIODevice::WriteOnly));
+    broken.write("{ this is not json");
+    broken.close();
+    Subscriptions survived(path);
+    QCOMPARE(survived.count(), 0);
+}
+
+void HurutubeTests::subscriptionsLearnTheChannelName()
+{
+    // Following a bare id is legitimate (a feed URL carries one), so the row starts
+    // nameless -- and the feed's own <title> is what fills it in later.
+    QTemporaryDir home;
+    QVERIFY(home.isValid());
+    const QString path = home.path() + QStringLiteral("/subscriptions.json");
+    const QString id = QStringLiteral("UCQeRaTukNYft1_6AZPACnog");
+
+    Subscriptions store(path);
+    QVERIFY(store.add(id, QString()));
+    QCOMPARE(store.entries().at(0).toMap().value(QStringLiteral("title")).toString(), QString());
+
+    store.setTitle(id, QStringLiteral("Asmongold TV"));
+    QCOMPARE(store.entries().at(0).toMap().value(QStringLiteral("title")).toString(),
+             QStringLiteral("Asmongold TV"));
+
+    // An empty answer never wipes a known name.
+    store.setTitle(id, QString());
+    QCOMPARE(store.entries().at(0).toMap().value(QStringLiteral("title")).toString(),
+             QStringLiteral("Asmongold TV"));
+
+    Subscriptions reloaded(path);
+    QCOMPARE(reloaded.entries().at(0).toMap().value(QStringLiteral("title")).toString(),
+             QStringLiteral("Asmongold TV"));
+}
+
+// What a channel id looks like in everything a user can paste: a feed URL carries
+// ?channel_id=, a channel page carries /channel/, and a bare id is already one. A
+// handle carries no id at all and has to be looked up (feeds.cpp).
+void HurutubeTests::subscriptionsChannelIdsAreRecognised()
+{
+    const QString id = QStringLiteral("UCQeRaTukNYft1_6AZPACnog");
+    QCOMPARE(Subscriptions::channelIdFrom(id), id);
+    QCOMPARE(Subscriptions::channelIdFrom(QStringLiteral("  %1 ").arg(id)), id);
+    QCOMPARE(Subscriptions::channelIdFrom(
+                 QStringLiteral("https://www.youtube.com/feeds/videos.xml?channel_id=%1").arg(id)), id);
+    QCOMPARE(Subscriptions::channelIdFrom(
+                 QStringLiteral("https://www.youtube.com/channel/%1/videos").arg(id)), id);
+    QCOMPARE(Subscriptions::channelIdFrom(QStringLiteral("https://www.youtube.com/@Asmongold")),
+             QString());
+    QCOMPARE(Subscriptions::channelIdFrom(QStringLiteral("https://www.youtube.com/watch?v=OdjOdxEkZEU")),
+             QString());
+    QCOMPARE(Subscriptions::channelIdFrom(QString()), QString());
+}
+
+// The reply is a real one (tests/fixtures/youtube-feed.xml, captured from
+// feeds/videos.xml), so the parser is tested against what YouTube actually sends.
+// The feed has no duration and no live flag: the rows must leave those honest
+// rather than invent them.
+void HurutubeTests::feedRowsComeFromTheRealReply()
+{
+    const QString channelId = QStringLiteral("UCQeRaTukNYft1_6AZPACnog");
+    const qint64 now = 1796665000;   // fixed, so "3 h ago" is testable
+    const QVariantList rows = Feeds::parse(fixture(QStringLiteral("youtube-feed.xml")),
+                                           channelId, QString(), now);
+    QCOMPARE(rows.size(), 3);
+
+    const QVariantMap first = rows.at(0).toMap();
+    QCOMPARE(first.value(QStringLiteral("id")).toString(), QStringLiteral("OdjOdxEkZEU"));
+    QCOMPARE(first.value(QStringLiteral("title")).toString(),
+             QStringLiteral("What the hell is going on.."));
+    // The feed names the channel itself, so a subscription whose title was never
+    // known gets one on its first fetch.
+    QCOMPARE(first.value(QStringLiteral("channel")).toString(), QStringLiteral("Asmongold TV"));
+    QCOMPARE(first.value(QStringLiteral("channelId")).toString(), channelId);
+    QVERIFY(first.value(QStringLiteral("duration")).toString().isEmpty());
+    QCOMPARE(first.value(QStringLiteral("seconds")).toDouble(), 0.0);
+    QCOMPARE(first.value(QStringLiteral("live")).toBool(), false);
+    QVERIFY(first.value(QStringLiteral("viewCount")).toDouble() > 0);
+    QVERIFY(first.value(QStringLiteral("views")).toString().contains(QStringLiteral("views")));
+    QVERIFY(first.value(QStringLiteral("published")).toString().endsWith(QStringLiteral("ago")));
+    QVERIFY(first.value(QStringLiteral("thumbnail")).toString().startsWith(QStringLiteral("https://")));
+    QCOMPARE(first.value(QStringLiteral("url")).toString(),
+             QStringLiteral("https://www.youtube.com/watch?v=OdjOdxEkZEU"));
+
+    // Newest first is the pane's job, but the stamps have to make that possible.
+    QVERIFY(first.value(QStringLiteral("publishedEpoch")).toDouble()
+            >= rows.at(1).toMap().value(QStringLiteral("publishedEpoch")).toDouble());
+
+    // The relative wording is time-relative, so it is measured, not assumed.
+    QCOMPARE(Feeds::relativeFrom(now - 30, now), QStringLiteral("just now"));
+    QCOMPARE(Feeds::relativeFrom(now - 600, now), QStringLiteral("10 min ago"));
+    QCOMPARE(Feeds::relativeFrom(now - 3 * 3600, now), QStringLiteral("3 h ago"));
+    QCOMPARE(Feeds::relativeFrom(now - 2 * 86400, now), QStringLiteral("2 d ago"));
 }
 
 QTEST_GUILESS_MAIN(HurutubeTests)

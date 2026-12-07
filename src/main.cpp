@@ -24,9 +24,11 @@
 #include "codec.h"
 #include "config.h"
 #include "cookies.h"
+#include "feeds.h"
 #include "history.h"
 #include "player.h"
 #include "search.h"
+#include "subscriptions.h"
 #include "theme.h"
 
 namespace {
@@ -263,6 +265,10 @@ int main(int argc, char *argv[])
         return printStatus(QStringLiteral("mpv"), QStringLiteral("yt-dlp"));
 
     History history;
+    // Which channels are followed, and their feeds: the subscriptions pane reads
+    // both, and neither touches the resolve path.
+    Subscriptions subscriptions;
+    Feeds feeds;
     // `--history` prints and exits whether or not --no-window is given: a flag
     // that silently does nothing when the window opens is worse than one that
     // does what it says.
@@ -315,6 +321,8 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("player"), &player);
     engine.rootContext()->setContextProperty(QStringLiteral("youtube"), &youtube);
     engine.rootContext()->setContextProperty(QStringLiteral("history"), &history);
+    engine.rootContext()->setContextProperty(QStringLiteral("subscriptions"), &subscriptions);
+    engine.rootContext()->setContextProperty(QStringLiteral("feeds"), &feeds);
     engine.rootContext()->setContextProperty(QStringLiteral("initialQuery"),
                                              argumentIsSearch ? argument : QString());
     engine.rootContext()->setContextProperty(QStringLiteral("initialUrl"),

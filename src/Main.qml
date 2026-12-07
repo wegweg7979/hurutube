@@ -31,6 +31,10 @@ ApplicationWindow {
     property bool statusIsError: false
     property bool helpOpen: false
     property bool historyOpen: false
+    // New videos from the channels the user follows (feeds.cpp). The pane is an
+    // overlay like the history; opening it is what "looking" means, so closing it
+    // stamps the store and everything seen stops being new.
+    property bool subscriptionsOpen: false
     // Whether a video that ends starts the next row. On unless config.toml says
     // `autoplay = false`; N (or the footer button) flips it for the session,
     // because config.toml is read-only on purpose (config.h).
@@ -117,6 +121,50 @@ ApplicationWindow {
     // and doing it once is how the list stops being a source of off-by-one bugs.
     function rowAt(index) {
         return (index >= 0 && index < results.count) ? results.get(index) : null
+    }
+
+    // Opening is looking: the stamp is captured before markSeen() moves it, so the
+    // NEW markers survive the visit they were collected for.
+    function openSubscriptions() {
+        window.subscriptionsOpen = true
+        subscriptionsPane.seenBefore = subscriptions.lastLook
+        feeds.refresh(subscriptions.entries, false)
+    }
+
+    function closeSubscriptions() {
+        if (!window.subscriptionsOpen)
+            return
+        window.subscriptionsOpen = false
+        subscriptions.markSeen()
+    }
+
+    // Follows a channel. The id is required; the title may arrive later from the
+    // feed itself, which names the channel in its own reply.
+    function subscribeChannel(id, title) {
+        if (!id || id.length === 0) {
+            window.setStatus(qsTr("that channel has no id to follow"), true)
+            return
+        }
+        const name = (title && title.length > 0) ? title : id
+        if (subscriptions.add(id, title)) {
+            window.setStatus(qsTr("following %1").arg(name), false)
+            feeds.refresh(subscriptions.entries, true)
+        } else {
+            window.setStatus(qsTr("already following %1").arg(name), false)
+        }
+    }
+
+    // S on a row: the channel behind the highlighted video, without leaving the
+    // list. A row from a feed already carries its channel id.
+    function subscribeCurrentRow() {
+        const row = window.rowAt(list.currentIndex)
+        if (!row)
+            return
+        if (!row.channelId || row.channelId.length === 0) {
+            window.setStatus(qsTr("this row does not name a channel"), true)
+            return
+        }
+        window.subscribeChannel(row.channelId, row.channel)
     }
 
     function selectIndex(index) {
@@ -229,6 +277,26 @@ ApplicationWindow {
 
         function onShortsRefused(id) {
             window.setStatus(qsTr("Shorts are blocked by design — /shorts/%1 was not opened.").arg(id), true)
+        }
+    }
+
+    Connections {
+        target: feeds
+
+        function onFailed(message) {
+            window.setStatus(message, true)
+        }
+
+        // A handle was looked up (or an id was given outright): the store is the
+        // one that decides whether it is already followed.
+        function onChannelResolved(id, title) {
+            window.subscribeChannel(id, title)
+        }
+
+        // The feed named its channel: keep the name so the pane and the status line
+        // do not talk in UC ids.
+        function onTitleLearned(id, title) {
+            subscriptions.setTitle(id, title)
         }
     }
 
@@ -495,6 +563,21 @@ ApplicationWindow {
         }
     }
 
+    SubscriptionsPane {
+        id: subscriptionsPane
+        anchors.fill: parent
+        visible: window.subscriptionsOpen
+        onDismissed: window.closeSubscriptions()
+        onPlayRequested: function (entry) {
+            window.closeSubscriptions()
+            window.playRow(entry, false)
+        }
+        onAddRequested: function (text) {
+            window.setStatus(qsTr("looking up “%1”…").arg(text), false)
+            feeds.addChannel(text)
+        }
+    }
+
     // Toggles and actions all set autoRepeat: false -- a held key must not flap
     // a mode (measured: one long Enter counted as "watched 2 times", and a held
     // Space toggles pause over and over). Seeking is the one exception: repeats
@@ -507,6 +590,8 @@ ApplicationWindow {
                 window.helpOpen = false
             else if (window.historyOpen)
                 window.historyOpen = false
+            else if (window.subscriptionsOpen)
+                window.closeSubscriptions()
             else
                 searchField.text = ""
         }
@@ -522,6 +607,7 @@ ApplicationWindow {
         sequence: "Space"
         autoRepeat: false
         enabled: !searchField.activeFocus && !window.helpOpen && !window.historyOpen
+                 && !window.subscriptionsOpen
         onActivated: {
             // Space acts on what you are pointing at. Pausing is only right when
             // the highlighted row IS the video that is playing -- so pointing
@@ -553,6 +639,7 @@ ApplicationWindow {
         sequence: "Down"
         autoRepeat: false
         enabled: !searchField.activeFocus && !window.historyOpen && !window.helpOpen
+                 && !window.subscriptionsOpen
         onActivated: list.incrementCurrentIndex()
     }
 
@@ -560,6 +647,7 @@ ApplicationWindow {
         sequence: "Up"
         autoRepeat: false
         enabled: !searchField.activeFocus && !window.historyOpen && !window.helpOpen
+                 && !window.subscriptionsOpen
         onActivated: list.decrementCurrentIndex()
     }
 
@@ -567,6 +655,7 @@ ApplicationWindow {
         sequence: "Return"
         autoRepeat: false
         enabled: !searchField.activeFocus && !window.historyOpen && !window.helpOpen
+                 && !window.subscriptionsOpen
         onActivated: {
             if (list.currentIndex >= 0 && list.currentIndex < results.count)
                 window.playRow(results.get(list.currentIndex), false)
@@ -576,7 +665,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "R"
         autoRepeat: false
-        enabled: window.current !== null
+        enabled: window.current !== null && !window.subscriptionsOpen
         onActivated: window.playRow(window.current, true)
     }
 
@@ -617,6 +706,65 @@ ApplicationWindow {
         sequence: "Ctrl+H"
         autoRepeat: false
         onActivated: window.historyOpen = !window.historyOpen
+    }
+
+    // Follow the channel behind the highlighted row, without leaving the list.
+    // A row that names no channel says so rather than following nothing.
+    Shortcut {
+        sequence: "S"
+        autoRepeat: false
+        enabled: !searchField.activeFocus && !window.helpOpen && !window.historyOpen
+                 && !window.subscriptionsOpen
+        onActivated: window.subscribeCurrentRow()
+    }
+
+    Shortcut {
+        sequence: "Ctrl+S"
+        autoRepeat: false
+        onActivated: window.subscriptionsOpen ? window.closeSubscriptions()
+                                              : window.openSubscriptions()
+    }
+
+    // The subscriptions pane's own keys, live only while it is open and the
+    // "follow a channel" field does not have the keyboard.
+    Shortcut {
+        sequence: "Up"
+        autoRepeat: false
+        enabled: window.subscriptionsOpen && !subscriptionsPane.addFocused
+        onActivated: subscriptionsPane.move(-1)
+    }
+
+    Shortcut {
+        sequence: "Down"
+        autoRepeat: false
+        enabled: window.subscriptionsOpen && !subscriptionsPane.addFocused
+        onActivated: subscriptionsPane.move(1)
+    }
+
+    Shortcut {
+        sequence: "Return"
+        autoRepeat: false
+        enabled: window.subscriptionsOpen && !subscriptionsPane.addFocused
+        onActivated: subscriptionsPane.activate()
+    }
+
+    Shortcut {
+        sequence: "Delete"
+        autoRepeat: false
+        enabled: window.subscriptionsOpen && !subscriptionsPane.addFocused
+        onActivated: subscriptionsPane.unfollow()
+    }
+
+    // Refetch now: the feeds are reused for ten minutes, and R is how the user says
+    // "I know there is something newer".
+    Shortcut {
+        sequence: "R"
+        autoRepeat: false
+        enabled: window.subscriptionsOpen && !subscriptionsPane.addFocused
+        onActivated: {
+            window.setStatus(qsTr("refetching feeds…"), false)
+            feeds.refresh(subscriptions.entries, true)
+        }
     }
 
     Shortcut {
