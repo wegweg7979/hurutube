@@ -133,6 +133,11 @@ Player::Player(QObject *parent, const QString &mpvBinary, const QString &socketP
     });
     connect(&m_resolve, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
             [this](int code, QProcess::ExitStatus status) {
+                // Never while this object is being destroyed: the call comes from
+                // ~QProcess's own wait, and everything it would touch is already
+                // going or gone (see the disconnect in ~Player).
+                if (m_shuttingDown)
+                    return;
                 const QByteArray output = m_resolveOutput;
                 m_resolveOutput.clear();
                 // The URL this process was STARTED for -- not the one the app wants
@@ -200,9 +205,22 @@ void Player::start()
 Player::~Player()
 {
     m_shuttingDown = true;
+    // ~QProcess waits for the process it is destroying, and that wait EMITS
+    // finished() -- which would run the resolver's handler against members this
+    // destructor has already begun tearing down. Measured as "corrupted size vs.
+    // prev_size" (and a core dump) whenever the app was quit while a video was
+    // playing. Nothing these objects own has anything left to say, so the signal
+    // paths go first.
+    m_resolve.disconnect();
+    m_process.disconnect();
+    m_socket.disconnect();
     if (m_probeReply) {
+        // Abort and forget, but never deleteLater() here: at teardown that reply may
+        // already be gone and no event loop is left to honour the call (measured:
+        // SIGSEGV inside QObject::deleteLater from this very line). The manager owns
+        // its replies.
+        m_probeReply->disconnect(this);
         m_probeReply->abort();
-        m_probeReply->deleteLater();
         m_probeReply = nullptr;
     }
     if (m_resolve.state() != QProcess::NotRunning) {

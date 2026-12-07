@@ -65,7 +65,7 @@ Rectangle {
                     { "keys": "Ctrl+H", "what": qsTr("what you have watched") },
                     { "keys": "S", "what": qsTr("follow the channel behind the highlighted row") },
                     { "keys": "Ctrl+S", "what": qsTr("new videos from the channels you follow") },
-                    { "keys": "Esc", "what": qsTr("close this, or clear the search box") },
+                    { "keys": "Esc", "what": qsTr("close this, clear the search box, or go back to your channels") },
                     { "keys": "Q", "what": qsTr("quit") }
                 ]
                 delegate: RowLayout {

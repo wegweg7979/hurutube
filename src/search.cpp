@@ -137,6 +137,15 @@ Search::Search(QObject *parent, const QString &ytdlpBinary)
 
 Search::~Search()
 {
+    // Same trap as Player: ~QProcess emits finished() while it waits for the
+    // process it is destroying, and the parse handler would then touch members that
+    // are already gone.
+    m_ytdlpProcess.disconnect();
+    if (m_reply) {
+        m_reply->abort();
+        m_reply->deleteLater();
+        m_reply = nullptr;
+    }
     if (m_ytdlpProcess.state() != QProcess::NotRunning) {
         m_ytdlpProcess.kill();
         m_ytdlpProcess.waitForFinished(500);

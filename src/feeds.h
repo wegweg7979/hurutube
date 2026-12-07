@@ -27,6 +27,7 @@ class Feeds : public QObject {
 
 public:
     explicit Feeds(QObject *parent = nullptr, const QString &ytdlpBinary = {});
+    ~Feeds() override;
 
     QVariantList videos() const { return m_videos; }
     bool busy() const;

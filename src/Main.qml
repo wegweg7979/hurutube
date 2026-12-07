@@ -35,6 +35,12 @@ ApplicationWindow {
     // overlay like the history; opening it is what "looking" means, so closing it
     // stamps the store and everything seen stops being new.
     property bool subscriptionsOpen: false
+    // The results list shows your channels' latest videos when the app opens, and
+    // again whenever you ask for it (Esc on an empty search). A search replaces it
+    // and sets homeView back to false, so feeds arriving late can never overwrite
+    // what the user asked for.
+    property bool homeView: false
+    property string homeHeading: ""
     // Whether a video that ends starts the next row. On unless config.toml says
     // `autoplay = false`; N (or the footer button) flips it for the session,
     // because config.toml is read-only on purpose (config.h).
@@ -80,6 +86,10 @@ ApplicationWindow {
         const query = text.trim()
         if (query.length === 0)
             return
+        // A search is what the user wants now: the home list must not come back
+        // over the top of it when a feed reply lands.
+        window.homeView = false
+        window.homeHeading = ""
         window.setStatus(qsTr("searching…"), false)
         // One entry point for everything the user can type: the backend decides
         // whether it is a phrase, a video, a playlist, a channel -- or a Shorts
@@ -167,6 +177,37 @@ ApplicationWindow {
         window.subscribeChannel(row.channelId, row.channel)
     }
 
+    // Your channels, in the results list: what the app opens on once there is
+    // something to open on. The rows are ordinary watch URLs, so playing,
+    // resuming and presolving behave exactly as they do for a search.
+    function showHome() {
+        if (subscriptions.count === 0)
+            return
+        window.homeView = true
+        window.homeHeading = qsTr("New from your channels")
+        window.fillHome()
+        feeds.refresh(subscriptions.entries, false)
+    }
+
+    function fillHome() {
+        if (!window.homeView)
+            return
+        const rows = feeds.videos
+        if (rows.length === 0) {
+            if (feeds.busy)
+                window.setStatus(qsTr("fetching your channels…"), false)
+            return
+        }
+        results.clear()
+        for (let i = 0; i < rows.length; ++i)
+            results.append(rows[i])
+        list.currentIndex = rows.length > 0 ? 0 : -1
+        window.setStatus(rows.length === 1
+                         ? qsTr("%1 video from your channels").arg(rows.length)
+                         : qsTr("%1 videos from your channels").arg(rows.length), false)
+        window.presolveCurrent()
+    }
+
     function selectIndex(index) {
         if (index >= 0 && index < results.count)
             list.currentIndex = index
@@ -205,6 +246,10 @@ ApplicationWindow {
         } else if (initialUrl.length > 0) {
             searchField.text = initialUrl
             youtube.open(initialUrl)
+        } else if (subscriptions.count > 0) {
+            // Home: the channels you follow, without being asked. A CLI argument
+            // still wins -- that is an explicit instruction.
+            window.showHome()
         }
         searchField.forceActiveFocus()
     }
@@ -261,10 +306,14 @@ ApplicationWindow {
         target: youtube
 
         function onResultsReady(entries, heading) {
+            window.homeView = false
+            window.homeHeading = ""
             window.showResults(entries, heading)
         }
 
         function onVideoReady(entry) {
+            window.homeView = false
+            window.homeHeading = ""
             results.clear()
             results.append(entry)
             list.currentIndex = 0
@@ -282,6 +331,12 @@ ApplicationWindow {
 
     Connections {
         target: feeds
+
+        // Feeds land one at a time: the home list fills in as they arrive instead
+        // of waiting for the slowest channel.
+        function onChanged() {
+            window.fillHome()
+        }
 
         function onFailed(message) {
             window.setStatus(message, true)
@@ -430,8 +485,11 @@ ApplicationWindow {
 
             Text {
                 Layout.fillWidth: true
-                text: youtube.heading.length > 0 ? youtube.heading
-                                                 : qsTr("Search, or paste a link — including a channel or playlist")
+                text: window.homeHeading.length > 0
+                      ? window.homeHeading
+                      : (youtube.heading.length > 0
+                         ? youtube.heading
+                         : qsTr("Search, or paste a link — including a channel or playlist"))
                 color: theme.muted
                 font.pixelSize: 12
                 elide: Text.ElideRight
@@ -511,7 +569,8 @@ ApplicationWindow {
                 width: parent.width - 60
                 visible: results.count === 0 && !youtube.busy
                 text: qsTr("Nothing here yet. Type to search, paste a youtube.com link, "
-                           + "or name a channel (@handle) to list its videos.")
+                           + "or name a channel (@handle) to list its videos. "
+                           + "Esc brings your channels back.")
                 color: theme.muted
                 font.pixelSize: 13
                 wrapMode: Text.WordWrap
@@ -592,8 +651,10 @@ ApplicationWindow {
                 window.historyOpen = false
             else if (window.subscriptionsOpen)
                 window.closeSubscriptions()
-            else
+            else if (searchField.text.length > 0)
                 searchField.text = ""
+            else if (subscriptions.count > 0 && !window.homeView)
+                window.showHome()
         }
     }
 

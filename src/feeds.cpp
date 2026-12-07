@@ -58,6 +58,18 @@ Feeds::Feeds(QObject *parent, const QString &ytdlpBinary)
             });
 }
 
+Feeds::~Feeds()
+{
+    // The same trap Player and Search carry: ~QProcess waits for the process it is
+    // destroying and that wait emits finished(), whose handler would touch members
+    // this destructor has already begun tearing down.
+    m_lookup.disconnect();
+    if (m_lookup.state() != QProcess::NotRunning) {
+        m_lookup.kill();
+        m_lookup.waitForFinished(500);
+    }
+}
+
 bool Feeds::busy() const
 {
     return m_inFlight > 0 || !m_queue.isEmpty() || m_lookup.state() != QProcess::NotRunning;
