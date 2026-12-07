@@ -584,18 +584,22 @@ void Player::startResolve(const QString &url, bool withCookies)
     // and this flag is what stops the fallback from retrying itself.
     m_cookieRetryTried = withCookies;
     m_clientStep = 0;
+    // One ladder per request, so the rungs cannot shift under it while it walks.
+    m_ladder = ladderFor(m_defaultRefusedAt > 0
+                         && QDateTime::currentSecsSinceEpoch() - m_defaultRefusedAt
+                                < kRefusalMemorySeconds);
     startClient(url);
 }
 
 // One rung of clientLadder(), and the only place yt-dlp is started for a resolve.
 void Player::startClient(const QString &url)
 {
-    const QStringList ladder = clientLadder();
-    if (m_clientStep >= ladder.size()) {
+    if (m_clientStep >= m_ladder.size()) {
         giveUpResolving(url);
         return;
     }
-    const QString client = ladder.at(m_clientStep);
+    const QString client = m_ladder.at(m_clientStep);
+    m_clientInFlight = client;
     ++m_clientStep;
 
     // Stop the previous resolve BEFORE this request names itself: from here on
@@ -630,6 +634,18 @@ QStringList Player::clientLadder()
     return {QString(), QStringLiteral("web_embedded"), QStringLiteral("tv_simply")};
 }
 
+QStringList Player::ladderFor(bool defaultRefusedRecently)
+{
+    QStringList ladder = clientLadder();
+    if (!defaultRefusedRecently)
+        return ladder;
+    // Only the default client can be the reason: rotate it to the end, so the
+    // known-fetchable client is tried first and the wasted extraction is skipped.
+    // The default stays last as the last resort rather than disappearing.
+    ladder.move(0, ladder.size() - 1);
+    return ladder;
+}
+
 // One request that answers "can anything but yt-dlp actually fetch this?" HEAD, so
 // nothing is downloaded: a fetcher that will be refused is refused at the headers.
 void Player::probeResolved(const QString &url, const Resolves::Entry &entry)
@@ -641,6 +657,7 @@ void Player::probeResolved(const QString &url, const Resolves::Entry &entry)
     }
     m_probeUrl = url;
     m_probeEntry = entry;
+    m_probeClient = m_clientInFlight;
 
     QNetworkRequest request{QUrl(entry.video)};
     // Bounded: a probe must never be the reason a play waits, and the play timeout
@@ -657,18 +674,33 @@ void Player::probeResolved(const QString &url, const Resolves::Entry &entry)
         reply->deleteLater();
         const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const QString url = m_probeUrl;
+        // A probe the app abandoned itself (a newer request took the resolver over)
+        // says nothing about the stream: no rung is charged for it and it is not
+        // logged as a refusal, which it never was.
+        if (reply->error() == QNetworkReply::OperationCanceledError)
+            return;
         if (status == 200 || status == 206 || status == 302 || status == 303) {
+            if (m_probeClient.isEmpty())
+                m_defaultRefusedAt = 0;    // the default client is healthy again
             acceptResolved(m_probeEntry);
             return;
         }
+        if (!m_resolving.isEmpty() && m_resolving != url)
+            return;                    // a newer request owns the resolver now
+        // A refusal of the DEFAULT client is a fact about YouTube, not about this
+        // video: remember it so the next resolve starts where the URLs work.
+        // Measured: 35 refusals of rung 0 in five minutes, every one of them
+        // costing a full extraction before the working client was tried.
+        if (m_probeClient.isEmpty())
+            m_defaultRefusedAt = QDateTime::currentSecsSinceEpoch();
         // The URL is dead for everything but yt-dlp: move down the ladder instead of
         // handing mpv a stream it can never open (which is exactly what "it will not
         // play" looked like -- a successful resolve and a 403 in the engine).
-        qInfo().noquote() << "hurutube: client" << m_clientStep << "gave a URL that answers"
+        qInfo().noquote() << "hurutube: client"
+                          << (m_probeClient.isEmpty() ? QStringLiteral("default") : m_probeClient)
+                          << "gave a URL that answers"
                           << (status > 0 ? QString::number(status) : reply->errorString())
                           << "-- trying the next one";
-        if (!m_resolving.isEmpty() && m_resolving != url)
-            return;                    // a newer request owns the resolver now
         startClient(url);
     });
 }

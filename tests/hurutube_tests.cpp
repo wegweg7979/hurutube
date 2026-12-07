@@ -59,6 +59,7 @@ private slots:
     void restartDoesNotWarnWhenItCanJustStart();
     void restartTellsItsCallerWhichProcessItStarted();
     void clientLadderIsQualityFirstAndEndsInAFetchableClient();
+    void clientLadderPushesARefusedDefaultClientDown();
     void codecConfigWordsAreRead();
     void autoplayFlagIsReadAndDefaultsToOn();
     void themePixelFamilyFallsBackWithoutAGui();
@@ -1097,7 +1098,24 @@ void HurutubeTests::feedCacheKeepsAChannelThatNeverPosts()
     QCOMPARE(feeds.videos().size(), 0);     // but nothing to show
 }
 
+// The default client is the only rung with separate video+audio, so it leads --
+// until YouTube is refusing it, at which point starting there again is a wasted
+// extraction per video. It goes to the back, not away: still the last resort.
+void HurutubeTests::clientLadderPushesARefusedDefaultClientDown()
+{
+    const QStringList healthy = Player::ladderFor(false);
+    QCOMPARE(healthy.first(), QString());                      // default client leads
+    QCOMPARE(healthy.at(1), QStringLiteral("web_embedded"));
+
+    const QStringList refused = Player::ladderFor(true);
+    QCOMPARE(refused.first(), QStringLiteral("web_embedded"));
+    QCOMPARE(refused.last(), QString());                        // still present
+    QCOMPARE(refused.size(), healthy.size());                   // nothing lost
+    QCOMPARE(refused.at(1), QStringLiteral("tv_simply"));
+}
+
 QTEST_GUILESS_MAIN(HurutubeTests)
+
 
 
 

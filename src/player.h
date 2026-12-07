@@ -221,11 +221,22 @@ private:
     // URLs ARE fetchable: web_embedded (1080p, combined h264+aac, measured playing
     // in mpv) and tv_simply (360p, the last resort).
     static QStringList clientLadder();
+    // The ladder in the order one resolve should try it: the default client first
+    // while it works (it is the only rung with separate video+audio), and pushed
+    // down while it is being refused. Pure, so the reordering is testable.
+    static QStringList ladderFor(bool defaultRefusedRecently);
+    // How long a refusal of the default client outlives the video it was measured
+    // on: long enough to save the wasted extraction, short enough to notice when
+    // YouTube lets go again.
+    static constexpr int kRefusalMemorySeconds = 600;
 
     // Starts the resolve of `url` at the first rung with the cookies state given.
     void startClient(const QString &url);
-    // One ranged/HEAD request: is this URL actually fetchable? A refusal moves the
-    // resolve to the next rung instead of to a dead player.
+    // One HEAD request: is this URL actually fetchable? A refusal moves the resolve
+    // to the next rung instead of to a dead player, and a refusal of the DEFAULT
+    // client is remembered for a while: if YouTube is saying no to rung 0 for every
+    // video (measured: 35 of 35 in five minutes), starting there again next time
+    // only buys a wasted extraction.
     void probeResolved(const QString &url, const Resolves::Entry &entry);
     // The probe said yes: cache it, and start it if a play is waiting.
     void acceptResolved(const Resolves::Entry &entry);
@@ -269,12 +280,20 @@ private:
     // Set while the app itself stops a resolve: its exit says nothing about the
     // request that is now waiting, so it is not an answer to anything.
     bool m_discardedResolve = false;
-    // Which rung of clientLadder() the resolve in flight is on.
+    // Which rung of clientLadder() the resolve in flight is on, the ladder it
+    // actually walks, the rung that produced the URL being probed, and when the
+    // default client was last refused (0 = not refused).
     int m_clientStep = 0;
+    QStringList m_ladder;
+    QString m_clientInFlight;
+    qint64 m_defaultRefusedAt = 0;
     // The fetchability check between a resolve and a play (see clientLadder()).
     QNetworkAccessManager m_probe;
     QNetworkReply *m_probeReply = nullptr;
     QString m_probeUrl;
+    // Which rung produced the URL under the probe: only the default client's
+    // refusals are worth remembering (see kRefusalMemorySeconds).
+    QString m_probeClient;
     Resolves::Entry m_probeEntry;
     // Direct URLs, now kept across runs: a fresh entry turns a 7-31 s resolve into
     // a 1 s start, and history replays are the common case (resolves.cpp).
