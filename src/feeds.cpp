@@ -206,6 +206,16 @@ QVariantList Feeds::parse(const QByteArray &xml, const QString &channelId,
 
 void Feeds::refresh(const QVariantList &channels, bool force)
 {
+    // What is followed right now decides what the list may show (see rebuild()).
+    // Subscriptions carry plain channel ids; anything else is not a channel.
+    m_wanted.clear();
+    for (const QVariant &channel : channels) {
+        const QString id = Subscriptions::channelIdFrom(
+            channel.toMap().value(QStringLiteral("id")).toString());
+        if (!id.isEmpty())
+            m_wanted.insert(id);
+    }
+
     QHash<QString, qint64> fetchedAt;
     fetchedAt.reserve(m_cache.size());
     for (auto it = m_cache.constBegin(); it != m_cache.constEnd(); ++it)
@@ -375,9 +385,29 @@ void Feeds::handleChannelReply(QNetworkReply *reply, const QString &channelId)
 
 void Feeds::rebuild()
 {
+    // A cache-shaped view of m_cache, so merge() is one pure function the tests can
+    // call with a made-up cache and the same code the app runs.
+    QVariantMap byChannel;
+    for (auto it = m_cache.constBegin(); it != m_cache.constEnd(); ++it) {
+        QVariantMap entry;
+        entry.insert(QStringLiteral("rows"), it->rows);
+        byChannel.insert(it.key(), entry);
+    }
+    m_videos = merge(byChannel, m_wanted, kMaxVideos);
+    emit changed();
+}
+
+QVariantList Feeds::merge(const QVariantMap &cache, const QSet<QString> &wanted, int limit)
+{
     QVariantList merged;
-    for (auto it = m_cache.constBegin(); it != m_cache.constEnd(); ++it)
-        merged += it->rows;
+    for (auto it = cache.constBegin(); it != cache.constEnd(); ++it) {
+        // A cached channel that is no longer followed is not shown: its rows stay
+        // in the cache (re-following is then instant) but not in the list.
+        if (!wanted.isEmpty() && !wanted.contains(it.key()))
+            continue;
+        const QVariantMap entry = it.value().toMap();
+        merged += entry.value(QStringLiteral("rows")).toList();
+    }
 
     // Newest first across channels: the point of the list is what is new, and a
     // feed's own order is only per channel.
@@ -385,11 +415,9 @@ void Feeds::rebuild()
         return a.toMap().value(QStringLiteral("publishedEpoch")).toDouble()
             > b.toMap().value(QStringLiteral("publishedEpoch")).toDouble();
     });
-    while (merged.size() > kMaxVideos)
+    while (limit > 0 && merged.size() > limit)
         merged.removeLast();
-
-    m_videos = merged;
-    emit changed();
+    return merged;
 }
 
 void Feeds::addChannel(const QString &text)

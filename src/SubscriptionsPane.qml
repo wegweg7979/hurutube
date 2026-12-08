@@ -21,6 +21,8 @@ Rectangle {
     signal dismissed()
     signal playRequested(var entry)
     signal addRequested(string text)
+    // One channel dropped: named so the window can say which.
+    signal unfollowed(string name)
 
     color: Qt.rgba(0, 0, 0, 0.65)
 
@@ -94,6 +96,67 @@ Rectangle {
                 color: theme.muted
                 font.pixelSize: 13
                 wrapMode: Text.WordWrap
+            }
+
+            // The subscriptions themselves, one pill each, each with its own ×.
+            // Delete acts on the channel of the highlighted VIDEO, which cannot be
+            // aimed at a channel that has posted nothing or that you simply want
+            // gone -- so the list of what you follow is its own, visible list.
+            ListView {
+                id: channelStrip
+                Layout.fillWidth: true
+                Layout.preferredHeight: visible ? 32 : 0
+                visible: subscriptions.count > 0
+                orientation: ListView.Horizontal
+                spacing: 6
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                model: subscriptions.entries
+
+                delegate: Rectangle {
+                    id: pill
+                    required property var modelData
+
+                    readonly property string chanId: modelData.id
+                    readonly property string chanName:
+                        (modelData.title && modelData.title.length > 0) ? modelData.title
+                                                                        : modelData.id
+
+                    height: 30
+                    // The label decides the width, so a short handle is a short
+                    // pill; the cap keeps a long channel name from crowding the ×.
+                    width: Math.min(260, nameText.implicitWidth + 52)
+                    radius: Math.min(15, theme.radius * 3)
+                    color: theme.darkerBackground
+                    border.width: 1
+                    border.color: theme.muted
+
+                    Text {
+                        id: nameText
+                        anchors.left: parent.left
+                        anchors.leftMargin: 10
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(implicitWidth, parent.width - 44)
+                        text: pill.chanName
+                        color: theme.foreground
+                        font.pixelSize: 12
+                        elide: Text.ElideRight
+                    }
+
+                    Button {
+                        text: "×"
+                        flat: true
+                        anchors.right: parent.right
+                        anchors.rightMargin: 2
+                        anchors.verticalCenter: parent.verticalCenter
+                        implicitWidth: 30
+                        implicitHeight: 26
+                        padding: 0
+                        ToolTip.visible: hovered
+                        ToolTip.text: qsTr("Unfollow %1").arg(pill.chanName)
+                        onClicked: pane.removeSubscription(pill.chanId, pill.chanName)
+                    }
+                }
             }
 
             ListView {
@@ -211,7 +274,7 @@ Rectangle {
 
             Text {
                 Layout.fillWidth: true
-                text: qsTr("Enter play · Delete unfollow this row's channel · R refetch · Esc close")
+                text: qsTr("Enter play · × unfollows a channel · Delete unfollows this row's · R refetch · Esc close")
                 color: theme.muted
                 font.pixelSize: 11
             }
@@ -237,9 +300,22 @@ Rectangle {
         const entry = pane.currentEntry()
         if (!entry || !entry.channelId)
             return
-        subscriptions.remove(entry.channelId)
+        pane.removeSubscription(entry.channelId, entry.channel)
         feedList.currentIndex = Math.min(feedList.currentIndex,
                                          Math.max(0, feeds.videos.length - 1))
+    }
+
+    // Unfollows one channel by id: what a pill's × does, and what the Delete key
+    // does for the channel behind the highlighted video.
+    // Refreshing feeds with the new list is what takes that channel's videos out of
+    // the list below at once; the rows themselves stay cached, so following it
+    // again shows them without a refetch.
+    function removeSubscription(channelId, name) {
+        if (!channelId)
+            return
+        subscriptions.remove(channelId)
+        feeds.refresh(subscriptions.entries, false)
+        pane.unfollowed(name && name.length > 0 ? name : channelId)
     }
 
     function currentEntry() {

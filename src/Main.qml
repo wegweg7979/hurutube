@@ -491,6 +491,18 @@ ApplicationWindow {
                     font.pixelSize: 12
                 }
 
+                // The pane's own way in, next to the help marker: the keyboard has
+                // L and S, but a list you cannot open without knowing a key is a
+                // list most people never see.
+                Button {
+                    flat: true
+                    text: subscriptions.count > 0
+                              ? qsTr("Channels (%1)").arg(subscriptions.count)
+                              : qsTr("Channels")
+                    onClicked: window.subscriptionsOpen ? window.closeSubscriptions()
+                                                        : window.openSubscriptions()
+                }
+
                 Button {
                     flat: true
                     text: "?"
@@ -658,6 +670,9 @@ ApplicationWindow {
         onAddRequested: function (text) {
             window.setStatus(qsTr("looking up “%1”…").arg(text), false)
             feeds.addChannel(text)
+        }
+        onUnfollowed: function (name) {
+            window.setStatus(qsTr("unfollowed %1").arg(name), false)
         }
     }
 

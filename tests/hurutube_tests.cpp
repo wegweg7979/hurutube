@@ -78,6 +78,7 @@ private slots:
     void subscriptionsLearnTheChannelName();
     void subscriptionsChannelIdsAreRecognised();
     void feedRowsComeFromTheRealReply();
+    void feedListHidesUnfollowedChannels();
     void feedRefreshWalksTheChannelsOldestFirst();
     void feedCacheSurvivesARestart();
     void feedCacheKeepsAChannelThatNeverPosts();
@@ -968,6 +969,40 @@ void HurutubeTests::subscriptionsChannelIdsAreRecognised()
     QCOMPARE(Subscriptions::channelIdFrom(QStringLiteral("https://www.youtube.com/watch?v=OdjOdxEkZEU")),
              QString());
     QCOMPARE(Subscriptions::channelIdFrom(QString()), QString());
+}
+
+// Unfollowing a channel must take its videos out of the list at once. The cache
+// keeps them (re-following is then instant), so the list is built from the cache
+// MINUS the channels that are no longer followed -- which is what this pins down.
+void HurutubeTests::feedListHidesUnfollowedChannels()
+{
+    const QString kept = QStringLiteral("UCkept00000000000000000");
+    const QString dropped = QStringLiteral("UCdrop00000000000000000");
+
+    auto channel = [](double epoch, const QString &id) {
+        QVariantMap row;
+        row.insert(QStringLiteral("id"), id);
+        row.insert(QStringLiteral("title"), id);
+        row.insert(QStringLiteral("publishedEpoch"), epoch);
+        QVariantMap entry;
+        entry.insert(QStringLiteral("rows"), QVariantList{row});
+        return entry;
+    };
+
+    QVariantMap cache;
+    cache.insert(kept, channel(2000, QStringLiteral("new")));
+    cache.insert(dropped, channel(3000, QStringLiteral("newest")));
+
+    // Nothing followed yet: the startup case shows everything cached.
+    QCOMPARE(Feeds::merge(cache, {}, 200).size(), 2);
+
+    // One channel followed: only its videos, newest first.
+    const QVariantList only = Feeds::merge(cache, {kept}, 200);
+    QCOMPARE(only.size(), 1);
+    QCOMPARE(only.at(0).toMap().value(QStringLiteral("id")).toString(), QStringLiteral("new"));
+
+    // The cap still applies after filtering.
+    QCOMPARE(Feeds::merge(cache, {}, 1).size(), 1);
 }
 
 // The reply is a real one (tests/fixtures/youtube-feed.xml, captured from

@@ -4,6 +4,7 @@
 #include <QNetworkAccessManager>
 #include <QObject>
 #include <QProcess>
+#include <QSet>
 #include <QString>
 #include <QVariantList>
 
@@ -67,6 +68,12 @@ public:
     // The on-disk shape of the cache: { id: {fetched, title, rows:[…]} }.
     static QVariantMap parseCache(const QByteArray &json);
     static QByteArray serializeCache(const QVariantMap &channels);
+    // The list a cache produces for a given set of followed channels: newest first
+    // across channels, capped. Pure, so "an unfollowed channel stops being shown"
+    // is testable without a network. An EMPTY `wanted` means the app has not been
+    // told yet (startup, before the first refresh) and shows everything cached.
+    static QVariantList merge(const QVariantMap &cache, const QSet<QString> &wanted,
+                              int limit);
     // "3 hours ago" from a feed's ISO 8601 stamp. Pure.
     static QString relativeFrom(qint64 epoch, qint64 now = 0);
 
@@ -101,6 +108,11 @@ private:
     QNetworkAccessManager m_net;
     QString m_path;
     QHash<QString, Cached> m_cache;
+    // The channels being followed right now. The cache outlives a subscription --
+    // re-following a channel shows its videos at once -- but the list only ever
+    // shows channels that are still followed, or unfollowing one would leave its
+    // videos behind until the cache expired.
+    QSet<QString> m_wanted;
     QStringList m_queue;
     int m_inFlight = 0;
     QVariantList m_videos;
