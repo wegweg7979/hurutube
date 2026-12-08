@@ -13,7 +13,7 @@
 %global debug_package %{nil}
 
 Name:           hurutube
-Version:        0.1.10
+Version:        0.1.11
 Release:        1%{?dist}
 Summary:        A small YouTube player: search, watch, and no Shorts
 
@@ -94,6 +94,33 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/hurutube.desktop
 %{_datadir}/applications/hurutube.desktop
 
 %changelog
+* Tue Dec 08 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.11-1
+- A refused media URL is retried before the rung is charged. YouTube's refusal to
+  the non-yt-dlp clients is usually "not yet", not "no": measured, 6 of 6 videos
+  answered on the SAME url within four tries (403 403 403 200), so probing once and
+  walking down the client ladder is what played 360p for videos that had a 1080p
+  stream a second away. The probe now re-asks the same URL up to 3 times, ~1 s
+  apart, on 401/403/429/network errors only - one retry budget per request, not per
+  stage - and only 404/410 still charge the rung immediately.
+- A manifest is followed to a segment before it counts as playable. Measured:
+  web_embedded's HLS manifest answered HEAD 200 with ALL 39 of its segments
+  answering 403, so the old single-HEAD probe passed it, mpv ended the load 2 s in
+  with "avformat_open_input() failed", and the journal showed a successful resolve.
+  The probe now GETs a playlist and HEADs its first segment, and tv_embedded sits
+  ahead of web_embedded in the ladder (itag 399/616 + audio 251, playing in mpv).
+- A resolve failure says why. yt-dlp names the cause on stderr ("Sign in to confirm
+  you're not a bot", "This video is unavailable") and nothing was reading it, so the
+  footer said "no reason given" while the answer was right there. The cause is now
+  journaled with the last client and the cookies flag, shown in the footer, used as
+  the end-file error fallback, and followed by ONE re-resolve 10 s later before the
+  run stops - one bot-check window otherwise stopped a whole autoplay run.
+- The mpv end-file error is logged for every failed load, with the host and whether
+  the load was a retry; before, the engine was silent by construction
+  (--really-quiet) and an end-file with reason=error said nothing.
+- The subscriptions list opens from the header ("Channels (N)") and each channel is
+  a pill with its own ×, so opening it and unfollowing never depend on knowing a key
+  or on a channel having posted something. Unfollowing drops that channel's rows
+  from the list immediately; the cached rows stay, so re-following refetches nothing.
 * Mon Dec 07 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.10-1
 - Every network request owns its own answer. A second search -- two quick Enters,
   or a search while the API credentials were still being fetched -- overwrote the
