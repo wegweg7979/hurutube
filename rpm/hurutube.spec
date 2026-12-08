@@ -13,7 +13,7 @@
 %global debug_package %{nil}
 
 Name:           hurutube
-Version:        0.1.11
+Version:        0.1.12
 Release:        1%{?dist}
 Summary:        A small YouTube player: search, watch, and no Shorts
 
@@ -94,6 +94,23 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/hurutube.desktop
 %{_datadir}/applications/hurutube.desktop
 
 %changelog
+* Tue Dec 08 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.12-1
+- The separate subscriptions screen is gone. It was a full-window overlay that
+  never took active focus, so the window's list kept the keyboard and its own hover
+  handlers kept lighting rows behind the pane: Up/Down/Enter acted on the list
+  underneath, hover highlighted it, and a double click played whatever row happened
+  to be at those coordinates ("the wrong video"). The videos a channel posts are
+  already the main list ("New from your channels"), so the only thing that needed a
+  surface of its own was the SET of channels -- that is now a popup anchored to the
+  header's Channels button (Ctrl+S), holding the follow field, one pill per channel
+  with its own ×, and Refetch. It dismisses on click-away or Esc and covers nothing,
+  so the list keeps working while it is open.
+- Unfollowing from the keyboard: Delete on a highlighted row drops that row's
+  channel, and its videos leave the list at once. The cached rows stay, so
+  re-following the channel refetches nothing.
+- The pill strip is capped at 200 px and scrolls. This machine follows 99 channels;
+  a Flow of 99 pills is a 1400 px panel, and a popup taller than its window is not
+  a popup.
 * Tue Dec 08 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.11-1
 - A refused media URL is retried before the rung is charged. YouTube's refusal to
   the non-yt-dlp clients is usually "not yet", not "no": measured, 6 of 6 videos

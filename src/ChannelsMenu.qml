@@ -1,0 +1,191 @@
+import QtQuick
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+
+// Following and unfollowing channels, in a popup anchored to the header's
+// Channels button.
+//
+// There is deliberately no separate subscriptions screen: the videos a channel
+// posts are already the main list (it opens on "New from your channels"), so the
+// only thing that needs a surface of its own is the SET of channels and the way to
+// add one. That surface is this popup -- it covers no list, it dismisses on
+// click-away or Esc, and every key in the main window keeps working while it is
+// shut.
+Popup {
+    id: menu
+
+    width: 390
+    padding: 14
+    // Keys go to the follow field while it has focus; the popup itself takes focus
+    // so Esc and typing land here rather than in the search box behind it.
+    focus: true
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+
+    signal addRequested(string text)
+    signal unfollowed(string name)
+
+    background: Rectangle {
+        color: theme.darkBackground
+        border.color: theme.muted
+        border.width: 1
+        radius: Math.min(6, theme.radius)
+    }
+
+    contentItem: ColumnLayout {
+        spacing: 10
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 8
+
+            Text {
+                text: qsTr("Channels")
+                color: theme.accent
+                font.pixelSize: 13
+            }
+
+            Item { Layout.fillWidth: true }
+
+            Text {
+                text: subscriptions.count === 1 ? qsTr("1 followed")
+                                               : qsTr("%1 followed").arg(subscriptions.count)
+                color: theme.muted
+                font.pixelSize: 11
+            }
+
+            // Feeds are reused for ten minutes; this is how the user says "I know
+            // there is something newer" without a key of its own.
+            Button {
+                flat: true
+                text: feeds.busy ? qsTr("fetching…") : qsTr("Refetch")
+                enabled: !feeds.busy
+                onClicked: feeds.refresh(subscriptions.entries, true)
+            }
+        }
+
+        // Following a channel, by anything that names one. A handle costs one
+        // lookup (feeds.addChannel); an id or a channel URL is immediate.
+        TextField {
+            id: addField
+            Layout.fillWidth: true
+            placeholderText: qsTr("Follow: @handle, channel URL, or UC…")
+            selectByMouse: true
+            font.pixelSize: 12
+            onAccepted: {
+                if (text.trim().length === 0)
+                    return
+                menu.addRequested(text.trim())
+                text = ""
+            }
+        }
+
+        // One pill per channel, each with its own ×. Delete on a list row can only
+        // reach a channel that has posted something, so the set you follow is its
+        // own visible list -- that is what makes an unwanted or silent channel
+        // removable.
+        //
+        // Capped and scrollable: this machine follows ~100 channels, and a Flow of
+        // 100 pills is 1400 px tall -- a popup taller than the window is not a
+        // popup. 200 px shows five rows of them and scrolls.
+        Flickable {
+            id: strip
+            Layout.fillWidth: true
+            Layout.preferredHeight: Math.min(pills.height, 200)
+            visible: subscriptions.count > 0
+            contentWidth: width
+            contentHeight: pills.height
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+
+            Flow {
+                id: pills
+                width: strip.width
+                height: childrenRect.height
+                spacing: 6
+
+                Repeater {
+                    model: subscriptions.entries
+
+                    delegate: Rectangle {
+                        id: pill
+                        required property var modelData
+
+                        readonly property string chanId: modelData.id
+                        readonly property string chanName:
+                            (modelData.title && modelData.title.length > 0) ? modelData.title
+                                                                            : modelData.id
+
+                        height: 26
+                        width: Math.min(230, nameText.implicitWidth + 46)
+                        radius: Math.min(13, theme.radius * 3)
+                        color: pillHover.hovered ? theme.selection : theme.darkerBackground
+                        border.width: 1
+                        border.color: theme.muted
+
+                        Text {
+                            id: nameText
+                            anchors.left: parent.left
+                            anchors.leftMargin: 9
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: Math.min(implicitWidth, parent.width - 38)
+                            text: pill.chanName
+                            color: theme.foreground
+                            font.pixelSize: 11
+                            elide: Text.ElideRight
+                        }
+
+                        Button {
+                            text: "×"
+                            flat: true
+                            anchors.right: parent.right
+                            anchors.rightMargin: 1
+                            anchors.verticalCenter: parent.verticalCenter
+                            implicitWidth: 26
+                            implicitHeight: 24
+                            padding: 0
+                            ToolTip.visible: hovered
+                            ToolTip.text: qsTr("Unfollow %1").arg(pill.chanName)
+                            onClicked: menu.remove(pill.chanId, pill.chanName)
+                        }
+
+                        HoverHandler { id: pillHover; cursorShape: Qt.PointingHandCursor }
+                    }
+                }
+            }
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: subscriptions.count === 0
+            text: qsTr("No channels yet. Type one above, or press S on any row to "
+                       + "follow the channel that made it.")
+            color: theme.muted
+            font.pixelSize: 11
+            wrapMode: Text.WordWrap
+        }
+
+        Text {
+            Layout.fillWidth: true
+            visible: subscriptions.count > 0
+            text: qsTr("S follows the channel of the highlighted row · Delete unfollows it")
+            color: theme.muted
+            font.pixelSize: 10
+            wrapMode: Text.WordWrap
+        }
+    }
+
+    // Unfollowing one channel: the store drops it, the list below drops its videos
+    // at once (the cached rows stay, so following it again refetches nothing), and
+    // the window says which one went.
+    function remove(channelId, name) {
+        if (!channelId)
+            return
+        subscriptions.remove(channelId)
+        feeds.refresh(subscriptions.entries, false)
+        menu.unfollowed(name && name.length > 0 ? name : channelId)
+    }
+
+    // The field is the reason this popup was opened for a new channel, so it gets
+    // the keyboard until the user clicks elsewhere in the popup.
+    onOpened: addField.forceActiveFocus()
+}

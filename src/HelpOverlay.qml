@@ -64,7 +64,8 @@ Rectangle {
                     { "keys": "N", "what": qsTr("play the next row when a video ends (this session)") },
                     { "keys": "Ctrl+H", "what": qsTr("what you have watched") },
                     { "keys": "S", "what": qsTr("follow the channel behind the highlighted row") },
-                    { "keys": "Ctrl+S", "what": qsTr("new videos from the channels you follow") },
+                    { "keys": "Delete", "what": qsTr("unfollow the highlighted row's channel") },
+                    { "keys": "Ctrl+S", "what": qsTr("the channel popup — follow, unfollow, refetch") },
                     { "keys": "Esc", "what": qsTr("close this, clear the search box, or go back to your channels") },
                     { "keys": "Q", "what": qsTr("quit") }
                 ]

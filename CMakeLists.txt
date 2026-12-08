@@ -37,7 +37,7 @@ set(hurutube_qml_files
   Transport.qml
   HelpOverlay.qml
   HistoryPane.qml
-  SubscriptionsPane.qml)
+  ChannelsMenu.qml)
 # The wordmark the help overlay draws. Shipped inside the binary like the QML is,
 # so it cannot go missing from the user's disk, and the alias keeps the QML's
 # `source:` a plain module-relative path ("images/hurutube-wordmark.png").
