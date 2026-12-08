@@ -227,6 +227,12 @@ private:
     // while it works (it is the only rung with separate video+audio), and pushed
     // down while it is being refused. Pure, so the reordering is testable.
     static QStringList ladderFor(bool defaultRefusedRecently);
+
+    // Is this yt-dlp failure a wall that belongs to ONE client (or to being signed
+    // in at all), rather than a fact about the video? Only those are worth another
+    // rung; "Video unavailable" or "Private video" would burn four extractions to
+    // learn the same thing four times.
+    static bool clientWall(const QString &resolverText);
     // How long a refusal of the default client outlives the video it was measured
     // on: long enough to save the wasted extraction, short enough to notice when
     // YouTube lets go again.
@@ -357,6 +363,10 @@ private:
     // played -- a cookie-first video whose anonymous retry succeeded reads as
     // anonymous, and one that only played signed in reads as signed in.
     bool m_cookieRetryTried = false;
+    // A wall seen while the session's cookies were in use, for THIS resolve: the
+    // give-up message needs it after the anonymous retry has already cleared
+    // m_cookieRetryTried.
+    bool m_wallWhileSignedIn = false;
 
     bool m_playing = false;
     bool m_paused = false;

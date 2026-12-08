@@ -13,7 +13,7 @@
 %global debug_package %{nil}
 
 Name:           hurutube
-Version:        0.1.13
+Version:        0.1.14
 Release:        1%{?dist}
 Summary:        A small YouTube player: search, watch, and no Shorts
 
@@ -94,6 +94,22 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/hurutube.desktop
 %{_datadir}/applications/hurutube.desktop
 
 %changelog
+* Tue Dec 08 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.14-1
+- The resolver walks its client ladder when the EXTRACTION fails, not only when a
+  client hands back a URL that then answers 403. Measured over one evening: 27 of 27
+  give-ups were "Sign in to confirm you're not a bot" on the default client, and
+  tv_embedded was never asked -- the whole ladder existed for the other failure.
+- A bot wall on the default client is remembered like a refused URL is, so later
+  resolves in the same window start at tv_embedded instead of paying for the
+  extraction that will refuse them.
+- When every rung walls while signed in, the anonymous retry now asks the default
+  client once instead of walking all four again: measured on c-UTow8uL9M, four extra
+  extractions, all walled, while mpv's own extraction had already played the video.
+- A give-up that was a wall while cookies were in play now says so in the footer:
+  "every client refused, signed in and out: YouTube is challenging this session, so
+  export fresh cookies from a private window". The reasons that are facts about the
+  video (Video unavailable, Private video) do not walk the ladder at all.
+- hurutube_tests 46 passed.
 * Tue Dec 08 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.13-1
 - The channels popup is placed and sized against the window it opens in, not against
   its own content. A content-driven height (948 px under a 62 px header) is a popup

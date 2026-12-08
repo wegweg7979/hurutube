@@ -188,6 +188,39 @@ Player::Player(QObject *parent, const QString &mpvBinary, const QString &socketP
                 const QStringList lines = QString::fromUtf8(output).split(QLatin1Char('\n'),
                                                                          Qt::SkipEmptyParts);
                 if (status != QProcess::NormalExit || code != 0 || lines.isEmpty()) {
+                    // A wall can belong to ONE client. Measured 2026-12-08: 27 of 27
+                    // give-ups in an evening were "Sign in to confirm you're not a
+                    // bot" on the default client, and tv_embedded was never asked --
+                    // the ladder only walked when a client handed back a URL that
+                    // then answered 403, never when the extraction itself failed.
+                    const bool wall = clientWall(QString::fromUtf8(output) + m_resolveError);
+                    if (wall) {
+                        if (m_cookieRetryTried)
+                            m_wallWhileSignedIn = true;
+                        if (m_clientInFlight.isEmpty())
+                            m_defaultRefusedAt = QDateTime::currentSecsSinceEpoch();
+                        if (m_clientStep < m_ladder.size()) {
+                            qInfo().noquote()
+                                << "hurutube: client" << (m_clientInFlight.isEmpty()
+                                                              ? QStringLiteral("default")
+                                                              : m_clientInFlight)
+                                << "hit the wall -- trying the next one";
+                            startClient(url);
+                            return;
+                        }
+                    }
+                    // Every rung walled while signed in: ask anonymously, but only
+                    // with the default client. Measured on c-UTow8uL9M: four more
+                    // rungs anonymously, all walled, while mpv's own extraction had
+                    // already played the video -- four wasted requests towards the
+                    // next wall.
+                    if (wall && m_cookieRetryTried && hasCookieSource()) {
+                        m_cookieRetryTried = false;
+                        m_ladder = QStringList{QString()};
+                        m_clientStep = 0;
+                        startClient(url);
+                        return;
+                    }
                     // The default resolve runs WITH the cookies when a source
                     // exists -- cookies are what defeat YouTube's throttle of
                     // anonymous streams (measured: a throttled node cuts the
@@ -630,6 +663,7 @@ void Player::startResolve(const QString &url, bool withCookies)
     m_cookieRetryTried = withCookies;
     m_clientStep = 0;
     // One ladder per request, so the rungs cannot shift under it while it walks.
+    m_wallWhileSignedIn = false;   // this resolve's own history, not the last one's
     m_ladder = ladderFor(m_defaultRefusedAt > 0
                          && QDateTime::currentSecsSinceEpoch() - m_defaultRefusedAt
                                 < kRefusalMemorySeconds);
@@ -684,6 +718,30 @@ QStringList Player::clientLadder()
     // and tv_simply last (360p).
     return {QString(), QStringLiteral("tv_embedded"), QStringLiteral("web_embedded"),
             QStringLiteral("tv_simply")};
+}
+
+bool Player::clientWall(const QString &resolverText)
+{
+    // The real strings, from this machine's journal: yt-dlp's own hint text is
+    // included because it is the same refusal with a suggestion attached.
+    static const QStringList walls{
+        QStringLiteral("Sign in to confirm you"),
+        QStringLiteral("not a bot"),
+        QStringLiteral("--cookies-from-browser"),
+        QStringLiteral("HTTP Error 429"),
+        QStringLiteral("Too Many Requests"),
+        QStringLiteral("The following content is not available on this app"),
+        QStringLiteral("player response"),
+        // nsig failing is that client's problem, not the video's: another rung
+        // usually hands out the full format list. Seen on this machine as
+        // "nsig extraction failed: Some formats may be missing".
+        QStringLiteral("nsig extraction failed"),
+    };
+    for (const QString &wall : walls) {
+        if (resolverText.contains(wall, Qt::CaseInsensitive))
+            return true;
+    }
+    return false;
 }
 
 QStringList Player::ladderFor(bool defaultRefusedRecently)
@@ -913,6 +971,15 @@ void Player::giveUpResolving(const QString &url)
     // "Sign in to confirm you're not a bot" and nothing recorded it).
     const QStringList said = m_resolveError.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
     m_lastResolveError = said.isEmpty() ? QString() : said.first().trimmed();
+    // Every rung walked and every one refused: that is not a dead video, it is a
+    // challenged session, and the footer is the only place the user can be told
+    // what to do about it. Only when cookies were in play -- anonymously the same
+    // text means the IP, which cookies cannot fix.
+    if (m_wallWhileSignedIn && clientWall(m_lastResolveError)) {
+        m_lastResolveError += QStringLiteral(
+            " — every client refused, signed in and out: YouTube is challenging this "
+            "session, so export fresh cookies from a private window");
+    }
     qInfo().noquote() << "hurutube: the resolver gave up on" << url
                       << (m_lastResolveError.isEmpty() ? QStringLiteral("(no reason given)")
                                                        : m_lastResolveError)

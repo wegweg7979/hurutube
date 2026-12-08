@@ -61,6 +61,7 @@ private slots:
     void restartTellsItsCallerWhichProcessItStarted();
     void clientLadderIsQualityFirstAndEndsInAFetchableClient();
     void clientLadderPushesARefusedDefaultClientDown();
+    void clientWallIsToldApartFromAVideoThatIsSimplyUnavailable();
     void codecConfigWordsAreRead();
     void autoplayFlagIsReadAndDefaultsToOn();
     void themePixelFamilyFallsBackWithoutAGui();
@@ -1179,6 +1180,28 @@ void HurutubeTests::clientLadderPushesARefusedDefaultClientDown()
     QCOMPARE(refused.size(), healthy.size());                   // nothing lost
     QCOMPARE(refused.at(1), QStringLiteral("web_embedded"));
     QCOMPARE(refused.at(2), QStringLiteral("tv_simply"));
+}
+
+// The exact strings from this machine's journal, plus the ones that must NOT send
+// the ladder walking: four extractions to learn that a private video is private is
+// four extra requests towards the next wall.
+void HurutubeTests::clientWallIsToldApartFromAVideoThatIsSimplyUnavailable()
+{
+    const QString bot = QStringLiteral(
+        "ERROR: [youtube] c-UTow8uL9M: Sign in to confirm you\u2019re not a bot. This helps "
+        "protect our community. Use --cookies-from-browser or --cookies for the "
+        "authentication.");
+    QVERIFY(Player::clientWall(bot));
+
+    QVERIFY(Player::clientWall(QStringLiteral(
+        "ERROR: [youtube] abc: Unable to download webpage: HTTP Error 429: Too Many Requests")));
+    QVERIFY(Player::clientWall(QStringLiteral(
+        "WARNING: [youtube] abc: nsig extraction failed: Some formats may be missing")));
+
+    QVERIFY(!Player::clientWall(QStringLiteral("ERROR: [youtube] abc: Video unavailable")));
+    QVERIFY(!Player::clientWall(QStringLiteral("ERROR: [youtube] abc: Private video. Sign in "
+                                               "if you've been granted access to this video")));
+    QVERIFY(!Player::clientWall(QString()));
 }
 
 QTEST_GUILESS_MAIN(HurutubeTests)
