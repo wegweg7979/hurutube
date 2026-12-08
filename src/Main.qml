@@ -615,6 +615,7 @@ ApplicationWindow {
         }
 
         Item {
+            id: statusBar
             Layout.fillWidth: true
             Layout.preferredHeight: window.statusLine.length > 0 ? statusLine.implicitHeight + 12 : 0
 
@@ -633,6 +634,7 @@ ApplicationWindow {
         }
 
         Transport {
+            id: transport
             Layout.fillWidth: true
             row: window.current
             autoAdvance: window.autoAdvance
@@ -662,9 +664,15 @@ ApplicationWindow {
     // a screen: the videos are already the list, so nothing here has to cover it.
     ChannelsMenu {
         id: channelsMenu
-        parent: channelsButton
-        x: parent.width - width
-        y: parent.height + 4
+        // Parented to the window's overlay, not to the button, so its right edge can
+        // sit on the window's: anchored to the button it stopped ~40 px short, where
+        // the "?" button and the header margin are.
+        parent: Overlay.overlay
+        x: parent.width - width - 16
+        // From under the header to above the status line: the popup hangs over the
+        // list, never over the transport's buttons or the line that explains a
+        // failure.
+        windowRoom: statusBar.y - 66 - 8
         onAddRequested: function (text) {
             window.setStatus(qsTr("looking up “%1”…").arg(text), false)
             feeds.addChannel(text)

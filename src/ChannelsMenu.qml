@@ -16,6 +16,22 @@ Popup {
 
     width: 390
     padding: 14
+    // Under the header band (62 px + the gap under the button), and never taller
+    // than the room left below it. Content-driven height was what broke: a 948 px
+    // implicit height under a header button made Qt clamp the popup to y=-452,
+    // above the top of the screen. 176 is this popup's own chrome (padding, header
+    // row, follow field, hint lines, spacings); the strip scrolls for the rest.
+    y: 66
+    // How much room the window leaves below the header (Main.qml measures it: from
+    // under the header to above the status line), so the popup never covers the
+    // transport buttons. Not named availableHeight: Popup already has a FINAL
+    // property by that name (Qt's own measurement), and overriding it fails the
+    // whole component with "Cannot override FINAL property".
+    property real windowRoom: 0
+    height: windowRoom > 0
+            ? Math.min(176 + pills.height, windowRoom)
+            : (Overlay.overlay ? Math.min(176 + pills.height, Overlay.overlay.height - 160)
+                               : 480)
     // Keys go to the follow field while it has focus; the popup itself takes focus
     // so Esc and typing land here rather than in the search box behind it.
     focus: true
@@ -86,11 +102,18 @@ Popup {
         //
         // Capped and scrollable: this machine follows ~100 channels, and a Flow of
         // 100 pills is 1400 px tall -- a popup taller than the window is not a
-        // popup. 200 px shows five rows of them and scrolls.
+        // popup. The cap is "whatever room is left below the button", not a
+        // fraction of the window: a fraction made a 767 px popup that would not fit
+        // under a header button, so Qt clamped it to y=-452 -- above the top of the
+        // screen. The ~246 is this popup's own chrome (padding, header row, follow
+        // field, two hint lines) plus the gap under the button.
         Flickable {
             id: strip
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(pills.height, 200)
+            // Whatever height the popup has left after the chrome: the popup is
+            // sized from the window, so the strip is what absorbs the difference.
+            Layout.fillHeight: true
+            Layout.minimumHeight: 120
             visible: subscriptions.count > 0
             contentWidth: width
             contentHeight: pills.height

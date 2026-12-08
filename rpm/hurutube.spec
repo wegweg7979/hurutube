@@ -13,7 +13,7 @@
 %global debug_package %{nil}
 
 Name:           hurutube
-Version:        0.1.12
+Version:        0.1.13
 Release:        1%{?dist}
 Summary:        A small YouTube player: search, watch, and no Shorts
 
@@ -94,6 +94,20 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/hurutube.desktop
 %{_datadir}/applications/hurutube.desktop
 
 %changelog
+* Tue Dec 08 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.13-1
+- The channels popup is placed and sized against the window it opens in, not against
+  its own content. A content-driven height (948 px under a 62 px header) is a popup
+  Qt cannot place where it was asked to: measured, it clamped the popup to y=-452,
+  above the top of the screen, and the y computed with mapToItem read 0 because that
+  binding never re-evaluated after the button was laid out.
+- It now opens at the header's own height, its right edge on the window's (16 px in
+  from it), and its height is the room between the header and the status line -- so
+  it hangs over the list and never over the transport's buttons. Measured on a
+  1896x1016 window: popup 390x864 at (1490, 66), bottom 930 with the transport
+  starting at 938, pill strip 686 px tall scrolling 1114 px of pills.
+- Popup.availableHeight is a FINAL property of its own; the measurement this window
+  passes in is windowRoom, because a QML property of the same name fails the whole
+  component with "Cannot override FINAL property".
 * Tue Dec 08 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.12-1
 - The separate subscriptions screen is gone. It was a full-window overlay that
   never took active focus, so the window's list kept the keyboard and its own hover
