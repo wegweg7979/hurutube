@@ -218,8 +218,10 @@ private:
     // fetched the same video at full speed -- so hurutube would resolve, hand mpv a
     // dead URL, and show nothing at all. The ladder is quality-first (the default
     // client still gives separate video+audio) and falls back to clients whose
-    // URLs ARE fetchable: web_embedded (1080p, combined h264+aac, measured playing
-    // in mpv) and tv_simply (360p, the last resort).
+    // URLs ARE fetchable: tv_embedded (progressive 1080p pair, measured playing in
+    // mpv), web_embedded (1080p, often an HLS manifest -- the probe follows it to a
+    // segment, because the manifest is served even when every segment is refused)
+    // and tv_simply (360p, the last resort).
     static QStringList clientLadder();
     // The ladder in the order one resolve should try it: the default client first
     // while it works (it is the only rung with separate video+audio), and pushed
@@ -238,6 +240,16 @@ private:
     // video (measured: 35 of 35 in five minutes), starting there again next time
     // only buys a wasted extraction.
     void probeResolved(const QString &url, const Resolves::Entry &entry);
+    // A resolved HLS manifest: fetch the playlist and ask its first segment, because
+    // the manifest itself is served even when every segment under it is refused
+    // (measured: 200 on the manifest, 403 on all 39 segments, and mpv then died two
+    // seconds in -- which is what "it will not play" looked like).
+    void probePlaylist(const QString &url);
+    // The segment the playlist named: the thing mpv would really open.
+    void probeSegment(const QString &url, const QString &segment);
+    // This rung's URL cannot be fetched: charge it, remember a default-client
+    // refusal, and walk to the next rung.
+    void refuseRung(const QString &url, const QString &why);
     // The probe said yes: cache it, and start it if a play is waiting.
     void acceptResolved(const Resolves::Entry &entry);
     // Out of rungs (and of the anonymous retry): hand the URL to mpv.

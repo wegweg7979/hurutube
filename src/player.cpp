@@ -358,6 +358,21 @@ void Player::startEngine()
     if (!videoOutput.isEmpty())
         args << QStringLiteral("--vo=%1").arg(QString::fromLocal8Bit(videoOutput));
 
+    // Test seam: HURUTUBE_MPV_VERBOSE=1 is how a failed load says WHY. The engine
+    // is silent by construction (--really-quiet above), so an end-file with
+    // reason=error arrives as "error" and nothing behind it -- which is what "it
+    // will not play" looks like from outside. --msg-level replaces the quiet
+    // level, and --log-file keeps the whole session (a refused segment, a dead
+    // URL, a codec) where it can be read afterwards. A wrapper script as
+    // mpvBinary cannot do this: --really-quiet is applied after it.
+    if (qEnvironmentVariableIsSet("HURUTUBE_MPV_VERBOSE")) {
+        const QString logPath = QDir(QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation))
+                                    .filePath(QStringLiteral("hurutube-mpv.log"));
+        args << QStringLiteral("--msg-level=all=info")
+             << QStringLiteral("--log-file=%1").arg(logPath);
+        qInfo().noquote() << "hurutube: the engine is logging to" << logPath;
+    }
+
     // mpv's own yt-dlp call is the last resort -- this app resolves URLs itself
     // and hands mpv a direct stream -- so it deliberately carries NO cookies. A
     // signed-in session is exactly what makes YouTube serve no formats at all to
@@ -627,12 +642,15 @@ void Player::startClient(const QString &url)
 QStringList Player::clientLadder()
 {
     // Quality first: the default client is the only rung that hands out separate
-    // video and audio streams, so a video whose URLs ARE fetchable plays as well as
-    // it ever did. The others exist because a printed URL is not a URL mpv can open
-    // -- see the note in player.h. Measured 2026-12-07 on the videos that would not
-    // play: default client 403 to mpv/ffmpeg/curl, web_embedded 1080p h264+aac that
-    // mpv played, tv_simply 360p.
-    return {QString(), QStringLiteral("web_embedded"), QStringLiteral("tv_simply")};
+    // video and audio, so a video whose URLs ARE fetchable plays as well as it ever
+    // did. tv_embedded is next because it is the best measured rung that still gives
+    // a progressive 1080p pair (measured 2026-12-08: itag 399/616 + audio 251,
+    // 200/206 to curl and playing in mpv), then web_embedded, whose URLs are HLS
+    // manifests and whose segments YouTube may refuse even while the manifest
+    // answers (the probe follows a manifest to its first segment for that reason),
+    // and tv_simply last (360p).
+    return {QString(), QStringLiteral("tv_embedded"), QStringLiteral("web_embedded"),
+            QStringLiteral("tv_simply")};
 }
 
 QStringList Player::ladderFor(bool defaultRefusedRecently)
@@ -647,8 +665,21 @@ QStringList Player::ladderFor(bool defaultRefusedRecently)
     return ladder;
 }
 
+namespace {
+// Is this URL a playlist rather than a media stream? YouTube serves HLS from
+// manifest.googlevideo.com; the extension covers any other form.
+bool isHlsPlaylist(const QString &url)
+{
+    return url.contains(QLatin1String("manifest.googlevideo.com"))
+        || url.contains(QLatin1String(".m3u8"));
+}
+}  // namespace
+
 // One request that answers "can anything but yt-dlp actually fetch this?" HEAD, so
 // nothing is downloaded: a fetcher that will be refused is refused at the headers.
+// An HLS playlist is the exception -- the manifest is the one part of that stream
+// YouTube does serve, so it is fetched and its FIRST SEGMENT asked for instead
+// (probePlaylist()).
 void Player::probeResolved(const QString &url, const Resolves::Entry &entry)
 {
     if (m_probeReply) {
@@ -681,29 +712,113 @@ void Player::probeResolved(const QString &url, const Resolves::Entry &entry)
         if (reply->error() == QNetworkReply::OperationCanceledError)
             return;
         if (status == 200 || status == 206 || status == 302 || status == 303) {
+            if (isHlsPlaylist(m_probeEntry.video)) {
+                probePlaylist(url);    // a manifest is only half an answer
+                return;
+            }
             if (m_probeClient.isEmpty())
                 m_defaultRefusedAt = 0;    // the default client is healthy again
             acceptResolved(m_probeEntry);
             return;
         }
-        if (!m_resolving.isEmpty() && m_resolving != url)
-            return;                    // a newer request owns the resolver now
-        // A refusal of the DEFAULT client is a fact about YouTube, not about this
-        // video: remember it so the next resolve starts where the URLs work.
-        // Measured: 35 refusals of rung 0 in five minutes, every one of them
-        // costing a full extraction before the working client was tried.
-        if (m_probeClient.isEmpty())
-            m_defaultRefusedAt = QDateTime::currentSecsSinceEpoch();
-        // The URL is dead for everything but yt-dlp: move down the ladder instead of
-        // handing mpv a stream it can never open (which is exactly what "it will not
-        // play" looked like -- a successful resolve and a 403 in the engine).
-        qInfo().noquote() << "hurutube: client"
-                          << (m_probeClient.isEmpty() ? QStringLiteral("default") : m_probeClient)
-                          << "gave a URL that answers"
-                          << (status > 0 ? QString::number(status) : reply->errorString())
-                          << "-- trying the next one";
-        startClient(url);
+        refuseRung(url, status > 0 ? QString::number(status) : reply->errorString());
     });
+}
+
+// A playlist that answers 200 is not a stream. Measured 2026-12-08: web_embedded's
+// manifest answered 200/206 while every one of its 39 segments answered 403, and
+// mpv then ended the load two seconds in with "avformat_open_input() failed" --
+// exactly the "resolved fine and showed nothing" this ladder exists to prevent.
+// So the playlist is fetched (60 KB, once per resolve) and its first segment asked
+// for; that segment is the thing mpv will really open.
+void Player::probePlaylist(const QString &url)
+{
+    QNetworkRequest request{QUrl(m_probeEntry.video)};
+    request.setTransferTimeout(4000);
+    QNetworkReply *reply = m_probe.get(request);
+    m_probeReply = reply;
+    connect(reply, &QNetworkReply::finished, this, [this, reply, url] {
+        if (reply != m_probeReply) {
+            reply->deleteLater();
+            return;
+        }
+        m_probeReply = nullptr;
+        if (reply->error() == QNetworkReply::OperationCanceledError) {
+            reply->deleteLater();
+            return;
+        }
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        const QString why = status > 0 ? QString::number(status) : reply->errorString();
+        // YouTube's playlists carry absolute segment URLs. A relative one is
+        // refused rather than resolved against a guessed base URL.
+        QString segment;
+        const QString body = QString::fromUtf8(reply->readAll());
+        reply->deleteLater();
+        const QStringList lines = body.split(QLatin1Char('\n'));
+        for (const QString &line : lines) {
+            const QString trimmed = line.trimmed();
+            if (trimmed.startsWith(QLatin1String("http"))) {
+                segment = trimmed;
+                break;
+            }
+        }
+        if (status != 200 && status != 206) {
+            refuseRung(url, why);
+            return;
+        }
+        if (segment.isEmpty()) {
+            refuseRung(url, QStringLiteral("a playlist with no absolute segment"));
+            return;
+        }
+        probeSegment(url, segment);
+    });
+}
+
+// The last link: the segment itself has to answer, or this rung is a manifest over
+// nothing and mpv would die on it a second later.
+void Player::probeSegment(const QString &url, const QString &segment)
+{
+    QNetworkRequest request{QUrl(segment)};
+    request.setTransferTimeout(4000);
+    QNetworkReply *reply = m_probe.head(request);
+    m_probeReply = reply;
+    connect(reply, &QNetworkReply::finished, this, [this, reply, url] {
+        if (reply != m_probeReply) {
+            reply->deleteLater();
+            return;
+        }
+        m_probeReply = nullptr;
+        reply->deleteLater();
+        const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        if (reply->error() == QNetworkReply::OperationCanceledError)
+            return;
+        if (status == 200 || status == 206 || status == 302 || status == 303) {
+            if (m_probeClient.isEmpty())
+                m_defaultRefusedAt = 0;    // the default client is healthy again
+            acceptResolved(m_probeEntry);
+            return;
+        }
+        refuseRung(url, status > 0 ? QString::number(status) : reply->errorString());
+    });
+}
+
+// This rung's URL is dead for anything but yt-dlp: walk down the ladder instead of
+// handing mpv a stream it can never open (which is exactly what "it will not play"
+// looked like -- a successful resolve and a 403 in the engine). A refusal of the
+// DEFAULT client is a fact about YouTube, not about this video, so it is remembered
+// for a while: measured, 35 refusals of rung 0 in five minutes, every one of them
+// costing a full extraction before the working client was tried.
+void Player::refuseRung(const QString &url, const QString &why)
+{
+    if (!m_resolving.isEmpty() && m_resolving != url)
+        return;                        // a newer request owns the resolver now
+    qInfo().noquote() << "hurutube: client"
+                      << (m_probeClient.isEmpty() ? QStringLiteral("default") : m_probeClient)
+                      << "gave a URL that answers" << why
+                      << "-- trying the next one";
+    if (m_probeClient.isEmpty())
+        m_defaultRefusedAt = QDateTime::currentSecsSinceEpoch();
+    startClient(url);
 }
 
 // The probe said yes: cache it, and start it if a play is waiting on it.

@@ -545,7 +545,9 @@ void HurutubeTests::clientLadderIsQualityFirstAndEndsInAFetchableClient()
     const QStringList ladder = Player::clientLadder();
     QVERIFY(ladder.size() >= 2);
     QVERIFY(ladder.first().isEmpty());                       // yt-dlp's default client
-    QCOMPARE(ladder.at(1), QStringLiteral("web_embedded"));   // 1080p, fetchable
+    QCOMPARE(ladder.at(1), QStringLiteral("tv_embedded"));    // 1080p progressive pair
+    QCOMPARE(ladder.at(2), QStringLiteral("web_embedded"));   // 1080p, HLS
+    QCOMPARE(ladder.last(), QStringLiteral("tv_simply"));     // 360p, the last resort
 }
 
 void HurutubeTests::codecConfigWordsAreRead()
@@ -1133,13 +1135,15 @@ void HurutubeTests::clientLadderPushesARefusedDefaultClientDown()
 {
     const QStringList healthy = Player::ladderFor(false);
     QCOMPARE(healthy.first(), QString());                      // default client leads
-    QCOMPARE(healthy.at(1), QStringLiteral("web_embedded"));
+    QCOMPARE(healthy.at(1), QStringLiteral("tv_embedded"));
+    QCOMPARE(healthy.at(2), QStringLiteral("web_embedded"));
 
     const QStringList refused = Player::ladderFor(true);
-    QCOMPARE(refused.first(), QStringLiteral("web_embedded"));
+    QCOMPARE(refused.first(), QStringLiteral("tv_embedded"));
     QCOMPARE(refused.last(), QString());                        // still present
     QCOMPARE(refused.size(), healthy.size());                   // nothing lost
-    QCOMPARE(refused.at(1), QStringLiteral("tv_simply"));
+    QCOMPARE(refused.at(1), QStringLiteral("web_embedded"));
+    QCOMPARE(refused.at(2), QStringLiteral("tv_simply"));
 }
 
 QTEST_GUILESS_MAIN(HurutubeTests)
