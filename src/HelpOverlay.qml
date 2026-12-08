@@ -58,6 +58,7 @@ Rectangle {
                     { "keys": "double click", "what": qsTr("play the row under the cursor") },
                     { "keys": "← →", "what": qsTr("jump 10 seconds") },
                     { "keys": "R", "what": qsTr("restart the video from the beginning") },
+                    { "keys": "W", "what": qsTr("open it in your browser — the way past the bot wall") },
                     { "keys": "A", "what": qsTr("audio only") },
                     { "keys": "F", "what": qsTr("fullscreen") },
                     { "keys": "V", "what": qsTr("cycle codec — auto, H.264, VP9, AV1 (this session)") },

@@ -133,6 +133,10 @@ public:
     Q_INVOKABLE void pause();
     Q_INVOKABLE void resume();
     Q_INVOKABLE void stop();
+
+    // The wall's last rung: the browser the user already watches YouTube in. False
+    // when there is nothing to open (no current and no recently refused URL).
+    Q_INVOKABLE bool openInBrowser();
     Q_INVOKABLE void seekAbsolute(double seconds);
     Q_INVOKABLE void seekRelative(double seconds);
     Q_INVOKABLE void toggleFullscreen();

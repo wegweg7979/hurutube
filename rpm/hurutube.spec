@@ -13,7 +13,7 @@
 %global debug_package %{nil}
 
 Name:           hurutube
-Version:        0.1.14
+Version:        0.1.15
 Release:        1%{?dist}
 Summary:        A small YouTube player: search, watch, and no Shorts
 
@@ -94,6 +94,18 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/hurutube.desktop
 %{_datadir}/applications/hurutube.desktop
 
 %changelog
+* Tue Dec 08 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.15-1
+- W opens the video in the browser, and a wall give-up says so. The wall is a property
+  of the CLIENT, not of the video: measured 2026-12-08 on this machine, the same video
+  was challenged in an official embed served from a loopback origin, in a fresh
+  anonymous QtWebEngine profile on the first-party watch page, and by yt-dlp on every
+  ladder rung -- while the signed-in browser played it. The one client YouTube trusts
+  here is the browser, so it is the last rung.
+- An embedded player cannot carry the session at all: Google refuses sign-in from an
+  insecure origin ("browser insecure") and, from a QtWebEngine profile, answers that
+  the browser or app may not be secure. That is why the footer now points at W instead
+  of telling the user to export fresh cookies.
+- hurutube_tests 46 passed.
 * Tue Dec 08 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.14-1
 - The resolver walks its client ladder when the EXTRACTION fails, not only when a
   client hands back a URL that then answers 403. Measured over one evening: 27 of 27

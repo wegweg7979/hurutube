@@ -73,6 +73,11 @@ ApplicationWindow {
                          : minutes + ":" + pad(rest)
     }
 
+    function openCurrentInBrowser() {
+        if (!player.openInBrowser())
+            window.setStatus(qsTr("nothing to open — pick a video first"), true)
+    }
+
     function setStatus(message, isError) {
         window.statusLine = message
         window.statusIsError = isError === true
@@ -732,6 +737,13 @@ ApplicationWindow {
         sequence: "Left"
         enabled: !searchField.activeFocus && window.current !== null
         onActivated: player.seekRelative(-10)
+    }
+
+    Shortcut {
+        sequence: "W"
+        autoRepeat: false
+        enabled: !searchField.activeFocus && !window.historyOpen && !window.helpOpen
+        onActivated: window.openCurrentInBrowser()
     }
 
     Shortcut {

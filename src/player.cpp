@@ -9,6 +9,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
+#include <QDesktopServices>
 #include <QJsonDocument>
 #include <QJsonValue>
 #include <QNetworkReply>
@@ -978,7 +979,7 @@ void Player::giveUpResolving(const QString &url)
     if (m_wallWhileSignedIn && clientWall(m_lastResolveError)) {
         m_lastResolveError += QStringLiteral(
             " — every client refused, signed in and out: YouTube is challenging this "
-            "session, so export fresh cookies from a private window");
+            "client, so press W to play it in your browser");
     }
     qInfo().noquote() << "hurutube: the resolver gave up on" << url
                       << (m_lastResolveError.isEmpty() ? QStringLiteral("(no reason given)")
@@ -1021,6 +1022,24 @@ void Player::setUsedCookies(bool used)
         return;
     m_usedCookies = used;
     emit usedCookiesChanged();
+}
+
+// The wall has no in-app answer, and that is measured, not assumed: on 2026-12-08
+// this IP was challenged in an embed served from a loopback origin, in a fresh
+// anonymous QtWebEngine profile on the first-party watch page, and by yt-dlp on every
+// client ladder rung -- while the signed-in browser played the same video, because a
+// Google session cannot even be created from an insecure or embedded browser ("this
+// browser or app may not be secure"). So the last rung is the user's own browser.
+bool Player::openInBrowser()
+{
+    QString url = m_currentUrl;
+    if (url.isEmpty())
+        url = m_resolveRetryFor;
+    if (url.isEmpty())
+        return false;
+    if (!url.startsWith(QLatin1String("http")))
+        url = QStringLiteral("https://www.youtube.com/watch?v=%1").arg(url);
+    return QDesktopServices::openUrl(QUrl(url));
 }
 
 void Player::forget(const QString &url)
