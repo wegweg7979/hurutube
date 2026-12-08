@@ -490,6 +490,11 @@ void Search::open(const QString &text)
         row.insert(QStringLiteral("channel"), QString());
         row.insert(QStringLiteral("channelId"), QString());
         row.insert(QStringLiteral("duration"), QString());
+        // The delegate requires this, and a row missing it is not created at all
+        // ("Required property seconds was not initialized"): opening the app with a
+        // pasted link then showed a list with nothing in it while the video played.
+        // The API path fills it in; this path has no length to report yet.
+        row.insert(QStringLiteral("seconds"), 0.0);
         row.insert(QStringLiteral("views"), QString());
         row.insert(QStringLiteral("published"), QString());
         row.insert(QStringLiteral("live"), false);

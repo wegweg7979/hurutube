@@ -131,6 +131,27 @@ Player::Player(QObject *parent, const QString &mpvBinary, const QString &socketP
     connect(&m_resolve, &QProcess::readyReadStandardOutput, this, [this] {
         m_resolveOutput += m_resolve.readAllStandardOutput();
     });
+    // yt-dlp explains itself on stderr -- "Sign in to confirm you're not a bot",
+    // "Requested format is not available" -- and that sentence is the only thing
+    // that makes a failed resolve actionable. Kept for the give-up that follows.
+    connect(&m_resolve, &QProcess::readyReadStandardError, this, [this] {
+        m_resolveError = m_resolve.readAllStandardError().trimmed();
+    });
+    // One delayed second attempt at a resolve YouTube refused. Measured 2026-12-08:
+    // a run of short videos stopped at 10:28 on a bot-check, and the app then sat
+    // idle for three hours; the same video resolved on all four rungs 3 h later, and
+    // these windows last seconds rather than minutes. Spent once per video, so a
+    // genuinely dead video still stops the run instead of looping.
+    m_resolveRetry.setSingleShot(true);
+    connect(&m_resolveRetry, &QTimer::timeout, this, [this] {
+        const QString url = m_currentUrl;
+        if (url.isEmpty() || m_shuttingDown)
+            return;
+        qInfo().noquote() << "hurutube: trying" << url << "once more, after the refusal";
+        forget(url);
+        play(url, m_currentStart, m_currentTitle);
+    });
+
     connect(&m_resolve, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
             [this](int code, QProcess::ExitStatus status) {
                 // Never while this object is being destroyed: the call comes from
@@ -631,6 +652,7 @@ void Player::startClient(const QString &url)
     }
 
     m_resolveOutput.clear();
+    m_resolveError.clear();
     Restart::process(m_resolve, QStringLiteral("yt-dlp"), resolveArguments(url, m_cookieRetryTried, client),
                      QStringLiteral("the resolver"), 1500,
                      [this, url] {
@@ -832,6 +854,7 @@ void Player::acceptResolved(const Resolves::Entry &entry)
     }
     m_resolving.clear();
     m_cache.insert(url, entry);
+    m_lastResolveError.clear();   // that failure belongs to a resolve that is over
     if (m_awaitingPlay && m_pendingPlay.url == url) {
         // The row the user is waiting for is ready: start it from the
         // direct URL now. This is the ~1 s path, and the reason the
@@ -851,6 +874,18 @@ void Player::acceptResolved(const Resolves::Entry &entry)
 // design exists to avoid.
 void Player::giveUpResolving(const QString &url)
 {
+    // The resolver's own last words, for the failure that follows: without them the
+    // footer can only say "no reason given" (measured 2026-12-08: yt-dlp had said
+    // "Sign in to confirm you're not a bot" and nothing recorded it).
+    const QStringList said = m_resolveError.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+    m_lastResolveError = said.isEmpty() ? QString() : said.first().trimmed();
+    qInfo().noquote() << "hurutube: the resolver gave up on" << url
+                      << (m_lastResolveError.isEmpty() ? QStringLiteral("(no reason given)")
+                                                       : m_lastResolveError)
+                      << "| last client:" << (m_clientInFlight.isEmpty()
+                                                  ? QStringLiteral("default")
+                                                  : m_clientInFlight)
+                      << "| cookies:" << m_cookieRetryTried;
     if (m_resolving == url)
         m_resolving.clear();
     if (m_awaitingPlay && m_pendingPlay.url == url)
@@ -896,6 +931,12 @@ void Player::play(const QString &url, double startSeconds, const QString &title)
 {
     if (url.isEmpty())
         return;
+    // A pending "try once more" belongs to the video it was scheduled for: a new
+    // play must not be yanked back to the old row ten seconds later. The timer's own
+    // call comes back with the same URL, so its grace survives.
+    m_resolveRetry.stop();
+    if (url != m_currentUrl)
+        m_resolveRetryFor.clear();
     m_position = 0;
     // A new video's first report is a change even if it lands on the same second
     // the last one ended on.
@@ -1214,6 +1255,12 @@ void Player::handleLine(const QByteArray &line)
             if (said.isEmpty())
                 said = QString::fromUtf8(m_engineError).trimmed();
             m_engineError.clear();
+            // mpv can fail a plain watch URL without a word, because its own yt-dlp
+            // never prints what it objected to. Our resolver's last words are the
+            // only reason left, and they name the cause exactly ("Sign in to confirm
+            // you're not a bot") instead of leaving "no reason given".
+            if (said.isEmpty())
+                said = m_lastResolveError;
             qInfo().noquote() << "hurutube: the engine ended the stream as an error"
                               << (said.isEmpty() ? QStringLiteral("(no reason given)") : said)
                               << "| host:" << QUrl(m_currentUrl).host()
@@ -1222,6 +1269,21 @@ void Player::handleLine(const QByteArray &line)
             // one slow retry rather than an error the user cannot act on.
             if (!m_retried && !m_currentUrl.isEmpty()) {
                 replayWithoutCache(m_currentUrl, m_currentStart, m_currentTitle);
+                return;
+            }
+            // Both attempts failed. If YouTube is refusing to resolve this video at
+            // all -- the bot-check window -- that is usually over in seconds, so one
+            // delayed resolve is worth trying before the run stops: measured, one
+            // such window left a whole run idle for three hours, and the same video
+            // resolved on every rung minutes later. Spent once per video.
+            if (!m_currentUrl.isEmpty() && m_resolveRetryFor != m_currentUrl
+                && !m_shuttingDown) {
+                m_resolveRetryFor = m_currentUrl;
+                qInfo().noquote() << "hurutube: the resolve itself failed; trying once more in"
+                                  << (kResolveRetryMs / 1000) << "s";
+                m_resolveRetry.start(kResolveRetryMs);
+                m_playing = false;
+                emit stateChanged();
                 return;
             }
             // Say what went wrong rather than looking like a finished video.

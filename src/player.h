@@ -328,6 +328,17 @@ private:
     QString m_currentTitle;
     double m_currentStart = 0;
     bool m_retried = false;
+    // The resolver's own words, kept from the give-up to the failure that follows:
+    // yt-dlp names the cause ("Sign in to confirm you're not a bot") and nothing else
+    // does -- mpv fails a plain watch URL without saying anything.
+    QString m_resolveError;
+    QString m_lastResolveError;
+    // One delayed second attempt at a resolve YouTube refused outright (the
+    // bot-check window lasts seconds). Spent once per video, so a dead video still
+    // stops the run instead of looping.
+    QTimer m_resolveRetry;
+    QString m_resolveRetryFor;
+    static constexpr int kResolveRetryMs = 10000;
     // True when the resolve in flight ran WITH the cookies. It is what tells
     // the failure path "try anonymous now" (when a source exists) and what gets
     // stamped into the cached entry so the app reports which session actually
