@@ -152,6 +152,14 @@ Player::Player(QObject *parent, const QString &mpvBinary, const QString &socketP
         play(url, m_currentStart, m_currentTitle);
     });
 
+    m_probeRetry.setSingleShot(true);
+    connect(&m_probeRetry, &QTimer::timeout, this, [this] {
+        if (m_shuttingDown || m_probeReply || !m_probeRetryAction)
+            return;
+        auto action = m_probeRetryAction;
+        action();
+    });
+
     connect(&m_resolve, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
             [this](int code, QProcess::ExitStatus status) {
                 // Never while this object is being destroyed: the call comes from
@@ -653,6 +661,9 @@ void Player::startClient(const QString &url)
 
     m_resolveOutput.clear();
     m_resolveError.clear();
+    // One budget of probe retries per request (probeRetryOrRefuse), not per stage:
+    // a manifest that will not answer does not deserve three more tries per segment.
+    m_probeAttempts = 0;
     Restart::process(m_resolve, QStringLiteral("yt-dlp"), resolveArguments(url, m_cookieRetryTried, client),
                      QStringLiteral("the resolver"), 1500,
                      [this, url] {
@@ -712,6 +723,7 @@ void Player::probeResolved(const QString &url, const Resolves::Entry &entry)
     m_probeUrl = url;
     m_probeEntry = entry;
     m_probeClient = m_clientInFlight;
+    m_probeRetryAction = [this, url] { probeResolved(url, m_probeEntry); };
 
     QNetworkRequest request{QUrl(entry.video)};
     // Bounded: a probe must never be the reason a play waits, and the play timeout
@@ -743,7 +755,8 @@ void Player::probeResolved(const QString &url, const Resolves::Entry &entry)
             acceptResolved(m_probeEntry);
             return;
         }
-        refuseRung(url, status > 0 ? QString::number(status) : reply->errorString());
+        probeRetryOrRefuse(url, status > 0 ? QString::number(status) : reply->errorString(),
+                           status == 0 || status == 401 || status == 403 || status == 429);
     });
 }
 
@@ -785,13 +798,15 @@ void Player::probePlaylist(const QString &url)
             }
         }
         if (status != 200 && status != 206) {
-            refuseRung(url, why);
+            probeRetryOrRefuse(url, why,
+                               status == 0 || status == 401 || status == 403 || status == 429);
             return;
         }
         if (segment.isEmpty()) {
             refuseRung(url, QStringLiteral("a playlist with no absolute segment"));
             return;
         }
+        m_probeRetryAction = [this, url, segment] { probeSegment(url, segment); };
         probeSegment(url, segment);
     });
 }
@@ -820,8 +835,27 @@ void Player::probeSegment(const QString &url, const QString &segment)
             acceptResolved(m_probeEntry);
             return;
         }
-        refuseRung(url, status > 0 ? QString::number(status) : reply->errorString());
+        probeRetryOrRefuse(url, status > 0 ? QString::number(status) : reply->errorString(),
+                           status == 0 || status == 401 || status == 403 || status == 429);
     });
+}
+
+// Why a refused probe is retried before it costs the rung: a URL minted seconds ago
+// is often not servable YET. Measured 2026-12-08, 6 of 6 videos answered on the same
+// URL within four tries (403 403 403 200); the one-shot probe threw every one of
+// those away and played 360p -- the "deferred to 360p". 404/410 are never retried:
+// those URLs are not coming back.
+void Player::probeRetryOrRefuse(const QString &url, const QString &why, bool retryable)
+{
+    if (retryable && m_probeAttempts < kProbeAttempts && !m_shuttingDown
+        && m_resolving == m_probeUrl) {
+        ++m_probeAttempts;
+        qInfo().noquote() << "hurutube: the probe got" << why << "-- asking again in"
+                          << (kProbeRetryMs / 1000) << "s";
+        m_probeRetry.start(kProbeRetryMs);
+        return;
+    }
+    refuseRung(url, why);
 }
 
 // This rung's URL is dead for anything but yt-dlp: walk down the ladder instead of

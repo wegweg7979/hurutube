@@ -250,6 +250,10 @@ private:
     // This rung's URL cannot be fetched: charge it, remember a default-client
     // refusal, and walk to the next rung.
     void refuseRung(const QString &url, const QString &why);
+    // A refusal with retries left: ask the SAME url again a second later, because a
+    // freshly minted URL is often not servable yet (see the measurement in
+    // player.cpp). Only a refusal that survives the budget charges the rung.
+    void probeRetryOrRefuse(const QString &url, const QString &why, bool retryable);
     // The probe said yes: cache it, and start it if a play is waiting.
     void acceptResolved(const Resolves::Entry &entry);
     // Out of rungs (and of the anonymous retry): hand the URL to mpv.
@@ -303,6 +307,14 @@ private:
     QNetworkAccessManager m_probe;
     QNetworkReply *m_probeReply = nullptr;
     QString m_probeUrl;
+    // A refused probe is retried on the SAME url before the rung is charged: a URL
+    // minted seconds ago is often not servable yet (measured 403 403 403 200), and
+    // giving up on the first refusal is what played 360p for a 1080p video.
+    QTimer m_probeRetry;
+    std::function<void()> m_probeRetryAction;
+    int m_probeAttempts = 0;
+    static constexpr int kProbeAttempts = 3;
+    static constexpr int kProbeRetryMs = 1000;
     // Which rung produced the URL under the probe: only the default client's
     // refusals are worth remembering (see kRefusalMemorySeconds).
     QString m_probeClient;
