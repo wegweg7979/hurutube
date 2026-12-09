@@ -1,5 +1,6 @@
 #include "player.h"
 
+#include "config.h"
 #include "restartprocess.h"
 
 #include <QCoreApplication>
@@ -1001,11 +1002,24 @@ QStringList Player::resolveArguments(const QString &url, bool withCookies,
 {
     QStringList arguments{QStringLiteral("-g"), QStringLiteral("--no-warnings"),
                           QStringLiteral("-f"), formatSelector()};
-    // Which client asked decides whether the URL can be fetched at all, so it is
-    // stated explicitly rather than left to yt-dlp's default (clientLadder()).
+    // Per-extractor settings live in ONE argument: yt-dlp takes them as a single
+    // `;`-separated list, so two `--extractor-args youtube:…` flags would have the
+    // second replace the first instead of adding to it.
+    //
+    // `fetch_pot=always` only means anything when a PO-token provider is installed
+    // (a local minter plus its yt-dlp plugin); with none, yt-dlp reports the
+    // provider unavailable and carries on. It is opt-in (`fetch_pot = on` in
+    // config.toml) because a token is not a fix by itself: measured 2026-12-09,
+    // 7 of 8 videos fetched anonymously with tokens and 7 of 8 without, while the
+    // same videos went from 403 to 206 the moment a real session was supplied.
+    QStringList youtubeArgs;
     if (!client.isEmpty())
+        youtubeArgs << QStringLiteral("player_client=%1").arg(client);
+    if (Config::flag(QStringLiteral("fetch_pot"), false))
+        youtubeArgs << QStringLiteral("fetch_pot=always");
+    if (!youtubeArgs.isEmpty())
         arguments << QStringLiteral("--extractor-args")
-                  << QStringLiteral("youtube:player_client=%1").arg(client);
+                  << QStringLiteral("youtube:%1").arg(youtubeArgs.join(QLatin1Char(';')));
     if (withCookies) {
         if (!m_cookiesFile.isEmpty())
             arguments << QStringLiteral("--cookies") << m_cookiesFile;
