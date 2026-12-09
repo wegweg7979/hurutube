@@ -29,10 +29,16 @@ public:
 
     bool busy() const { return m_busy; }
 
-    // Pure: is a jar written at `modifiedSecs` older than `days` at `nowSecs`?
-    // `days <= 0` means "never refresh", and an absent file (modifiedSecs <= 0) is
+    // Pure: is a jar exported at `exportedSecs` older than `days` at `nowSecs`?
+    // `days <= 0` means "never refresh", and an absent stamp (exportedSecs <= 0) is
     // not this class's business -- the caller has no cookie source then.
-    static bool isStale(qint64 modifiedSecs, qint64 nowSecs, int days);
+    static bool isStale(qint64 exportedSecs, qint64 nowSecs, int days);
+
+    // Where the export stamp lives: the jar's own mtime cannot be used, because
+    // every resolve passes --cookies and yt-dlp REWRITES that file when it exits
+    // (measured 2026-12-09: mtime moved on each run and the file shrank as expired
+    // rows were dropped). The helper touches this file only after a real export.
+    static QString stampPathFor(const QString &cookiesFile);
 
     // Where the helper is. HURUTUBE_REFRESH_COOKIES wins (tests, odd layouts), then
     // the packaged name, then the repo's own script for a build tree.

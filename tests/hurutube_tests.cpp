@@ -575,10 +575,17 @@ void HurutubeTests::cookieRefreshUsesTheJarAge()
     const qint64 now = 1800000000;
     const qint64 day = 24 * 60 * 60;
 
+    // The age is the EXPORT stamp's, not the jar's: yt-dlp rewrites the jar on every
+    // resolve (--cookies), so its mtime records that the app ran, not that a session
+    // was exported. Measured 2026-12-09; the stamp is the app's own contract with the
+    // helper (bin/refresh-cookies.sh writes it after a real export).
+    QCOMPARE(CookieRefresh::stampPathFor(QStringLiteral("/home/d/.cache/hurutube/cookies.txt")),
+             QStringLiteral("/home/d/.cache/hurutube/cookies.txt.exported"));
+
     QVERIFY(!CookieRefresh::isStale(now - 2 * day, now, 7));
     QVERIFY(CookieRefresh::isStale(now - 8 * day, now, 7));
     // Exactly on the boundary counts as stale: the whole point is not to sit one
-    // more session on a jar that is a week old.
+    // more session on a week-old export.
     QVERIFY(CookieRefresh::isStale(now - 7 * day, now, 7));
 
     // Never, when asked never; and an absent file is the caller's problem, not a

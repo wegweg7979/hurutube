@@ -79,4 +79,11 @@ mkdir -p "$(dirname "$dest")"
 chmod 600 "$tmp"
 mv -f "$tmp" "$dest"
 trap - EXIT
+# A stamp of its own, because the jar's own mtime is useless as an age: every
+# resolve the app makes passes --cookies, and yt-dlp REWRITES that file when it
+# exits (measured: mtime moves and the file shrinks as expired rows are dropped).
+# This file is touched only by a real export, so it is what "how old is this
+# session" means.
+date +%s > "$dest.exported" 2>/dev/null || true
+chmod 600 "$dest.exported" 2>/dev/null || true
 echo "refresh-cookies: $dest — $total cookies, $session of them a session"

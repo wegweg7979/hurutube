@@ -62,6 +62,11 @@ QString CookieRefresh::refresherPath()
     return {};
 }
 
+QString CookieRefresh::stampPathFor(const QString &cookiesFile)
+{
+    return cookiesFile + QStringLiteral(".exported");
+}
+
 void CookieRefresh::run(const QString &cookiesFile, const QString &source, int days)
 {
     if (m_busy)
@@ -71,10 +76,18 @@ void CookieRefresh::run(const QString &cookiesFile, const QString &source, int d
         return;
     }
 
-    const QFileInfo info(cookiesFile);
-    const qint64 modified = info.exists() ? info.lastModified().toSecsSinceEpoch() : 0;
+    // Age comes from the export stamp, never from the jar's mtime: the app's own
+    // resolves pass --cookies and yt-dlp rewrites that file on exit, so the mtime
+    // says "the app ran" and the stamp says "the session was re-exported".
+    const QFileInfo stamp(stampPathFor(cookiesFile));
+    qint64 exported = stamp.exists() ? stamp.lastModified().toSecsSinceEpoch() : 0;
+    if (exported == 0) {
+        // An install from before the stamp existed: the jar's own age is the only
+        // thing to go on, and one export fixes this for good.
+        exported = QFileInfo(cookiesFile).lastModified().toSecsSinceEpoch();
+    }
     const qint64 now = QDateTime::currentSecsSinceEpoch();
-    if (!isStale(modified, now, days))
+    if (!isStale(exported, now, days))
         return;
 
     m_refresher = refresherPath();
@@ -110,10 +123,11 @@ void CookieRefresh::handleFinished(int exitCode, QProcess::ExitStatus status)
     int cookies = 0;
     int sessions = 0;
     Cookies::count(m_target, &cookies, &sessions);
-    const bool ok = status == QProcess::NormalExit && sessions > 0
-                    && QFileInfo(m_target).lastModified().toSecsSinceEpoch()
+    const QFileInfo stamp(stampPathFor(m_target));
+    const bool ok = status == QProcess::NormalExit && sessions > 0 && stamp.exists()
+                    && stamp.lastModified().toSecsSinceEpoch()
                            > (QDateTime::currentSecsSinceEpoch()
-                              - qint64(10 * 60));   // written in this run, not left over
+                              - qint64(10 * 60));   // stamped in this run, not left over
 
     if (ok) {
         emit done(tr("cookies refreshed — %1 cookies, %2 of them a session")
