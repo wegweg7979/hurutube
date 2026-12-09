@@ -13,7 +13,7 @@
 %global debug_package %{nil}
 
 Name:           hurutube
-Version:        0.1.16
+Version:        0.1.17
 Release:        1%{?dist}
 Summary:        A small YouTube player: search, watch, and no Shorts
 
@@ -74,6 +74,9 @@ reachable from a shell (`hurutube --search … --no-window`, `--history`,
 
 %install
 install -D -m 0755 %{_vpath_builddir}/hurutube %{buildroot}%{_bindir}/hurutube
+# The cookie refresher the app calls at startup: the distro's yt-dlp can read the
+# login keyring, so the export cannot happen inside the app.
+install -D -m 0755 bin/refresh-cookies.sh %{buildroot}%{_bindir}/hurutube-refresh-cookies
 install -D -m 0644 pkgbuild/hurutube.svg \
   %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/hurutube.svg
 install -D -m 0644 pkgbuild/hurutube.desktop \
@@ -90,10 +93,30 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/hurutube.desktop
 %license LICENSE
 %doc README.md
 %{_bindir}/hurutube
+%{_bindir}/hurutube-refresh-cookies
 %{_datadir}/icons/hicolor/scalable/apps/hurutube.svg
 %{_datadir}/applications/hurutube.desktop
 
 %changelog
+* Wed Dec 09 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.17-1
+- A stream that stops with more than a minute of media left is no longer treated
+  as a finished video. Measured on other Qt clients (Red ADR-008, 2026-12-01):
+  YouTube attests the CLIENT before it keeps serving media, and a client it stops
+  trusting is cut off ~60 s in as a CLEAN end-file -- no 403, no dead link. The app
+  now recognises that shape, drops the cached URL, re-resolves once WITH the session
+  (identity is what was judged) and resumes where it stopped instead of at the top;
+  if the second stream is cut too, the footer says it is the attestation check and
+  points at W rather than looking like a video that ended.
+- The session jar now refreshes itself. Session cookies rotate, and a jar handed to
+  the app had gone a day stale; measured 2026-12-09, a real session was the
+  difference between 403 on every anonymous retry and 206 on the same videos. At
+  startup, if the jar is older than cookies_refresh_days (default 7, 0 = never), the
+  app runs the packaged hurutube-refresh-cookies helper in the background and says
+  what it got in the status line. The helper is the distro's yt-dlp reading the login
+  keyring, which the standalone binary the app resolves with cannot do.
+- Verified on this machine: a jar aged to 8 days was re-exported at startup (224
+  cookies, 24 of them session) and the status line said so.
+- hurutube_tests 51 passed.
 * Wed Dec 09 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.16-1
 - The channel popup can read the account's own subscription list: Sync from YouTube
   fetches /feed/channels with the session and adds the channels this app does not
