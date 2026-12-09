@@ -10,8 +10,10 @@ Rectangle {
 
     property var row: null
     // Mirrors the window's autoplay state; the button does not set it itself --
-    // it asks, so there is one place (Main.qml) that owns the value.
-    property bool autoAdvance: true
+    // it asks, so there is one place (Main.qml) that owns the value. The local
+    // default only matters if this component is ever shown unbound, and it says
+    // what the app's own default says: off.
+    property bool autoAdvance: false
 
     signal autoAdvanceToggled()
 

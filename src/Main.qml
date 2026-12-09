@@ -37,8 +37,8 @@ ApplicationWindow {
     // one -- and nothing to lose focus to.
     property bool homeView: false
     property string homeHeading: ""
-    // Whether a video that ends starts the next row. On unless config.toml says
-    // `autoplay = false`; N (or the footer button) flips it for the session,
+    // Whether a video that ends starts the next row. Off unless config.toml says
+    // `autoplay = on`; N (or the footer button) flips it for the session,
     // because config.toml is read-only on purpose (config.h).
     property bool autoAdvance: autoplayDefault
 

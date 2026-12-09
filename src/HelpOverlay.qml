@@ -62,7 +62,7 @@ Rectangle {
                     { "keys": "A", "what": qsTr("audio only") },
                     { "keys": "F", "what": qsTr("fullscreen") },
                     { "keys": "V", "what": qsTr("cycle codec — auto, H.264, VP9, AV1 (this session)") },
-                    { "keys": "N", "what": qsTr("play the next row when a video ends (this session)") },
+                    { "keys": "N", "what": qsTr("autoplay — play the next row when a video ends (off by default, this session)") },
                     { "keys": "Ctrl+H", "what": qsTr("what you have watched") },
                     { "keys": "S", "what": qsTr("follow the channel behind the highlighted row") },
                     { "keys": "Delete", "what": qsTr("unfollow the highlighted row's channel") },

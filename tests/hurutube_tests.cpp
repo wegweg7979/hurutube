@@ -63,7 +63,7 @@ private slots:
     void clientLadderPushesARefusedDefaultClientDown();
     void clientWallIsToldApartFromAVideoThatIsSimplyUnavailable();
     void codecConfigWordsAreRead();
-    void autoplayFlagIsReadAndDefaultsToOn();
+    void autoplayFlagIsReadAndFallsBackToTheCallersDefault();
     void themePixelFamilyFallsBackWithoutAGui();
     void codecAutoFollowsTheDriverNotTheModel();
     void codecOnlyDecodingEntrypointsCount();
@@ -839,16 +839,19 @@ void HurutubeTests::resolvesCapWhatTheyKeepAndForgetOnDemand()
                              .arg(Resolves::kMaxEntries + 4)));
 }
 
-// Autoplay is an optional key whose absence means ON, so the reader has to have
-// an explicit fallback: `read()` alone cannot tell "not set" from "set to off",
-// and a typo in a file the app never writes must not silently change behaviour.
-void HurutubeTests::autoplayFlagIsReadAndDefaultsToOn()
+// Autoplay is an optional key, and what its absence means is the CALLER's fallback:
+// the app asks for false (off), a machine that wants it says `autoplay = on`. The
+// fallback is explicit because `read()` alone cannot tell "not set" from "set to
+// off", and a typo in a file the app never writes must not silently change
+// behaviour.
+void HurutubeTests::autoplayFlagIsReadAndFallsBackToTheCallersDefault()
 {
     QTemporaryDir home;
     QVERIFY(home.isValid());
     const QString config = home.path() + QStringLiteral("/config.toml");
 
-    // No file at all: the app's own default, which is on.
+    // No file at all: the fallback stands, whichever the caller asked for.
+    QCOMPARE(Config::flagFrom(config, QStringLiteral("autoplay"), false), false);
     QCOMPARE(Config::flagFrom(config, QStringLiteral("autoplay"), true), true);
 
     writeFile(config, QStringLiteral("autoplay = false\n"));
@@ -859,7 +862,7 @@ void HurutubeTests::autoplayFlagIsReadAndDefaultsToOn()
     QCOMPARE(Config::flagFrom(config, QStringLiteral("autoplay"), true), false);
 
     writeFile(config, QStringLiteral("autoplay = on\n"));
-    QCOMPARE(Config::flagFrom(config, QStringLiteral("autoplay"), true), true);
+    QCOMPARE(Config::flagFrom(config, QStringLiteral("autoplay"), false), true);
 
     // A misspelling is not a word this app defined: the caller's default stands.
     writeFile(config, QStringLiteral("autoplay = ture\n"));
