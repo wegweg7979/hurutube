@@ -66,7 +66,7 @@ Rectangle {
                     { "keys": "Ctrl+H", "what": qsTr("what you have watched") },
                     { "keys": "S", "what": qsTr("follow the channel behind the highlighted row") },
                     { "keys": "Delete", "what": qsTr("unfollow the highlighted row's channel") },
-                    { "keys": "Ctrl+S", "what": qsTr("the channel popup — follow, unfollow, refetch") },
+                    { "keys": "Ctrl+S", "what": qsTr("the channel popup — follow, unfollow, refetch, sync from YouTube") },
                     { "keys": "Esc", "what": qsTr("close this, clear the search box, or go back to your channels") },
                     { "keys": "Q", "what": qsTr("quit") }
                 ]
@@ -98,6 +98,16 @@ Rectangle {
                 Layout.fillWidth: true
                 text: qsTr("Shorts are blocked on purpose: they never appear in results, "
                            + "and a /shorts/ link is refused instead of played.")
+                color: theme.muted
+                font.pixelSize: 11
+                wrapMode: Text.WordWrap
+            }
+
+            Text {
+                Layout.fillWidth: true
+                text: qsTr("Sync from YouTube reads the channels your account follows "
+                           + "and adds the ones missing here. It needs a signed-in "
+                           + "cookies file; bin/refresh-cookies.sh writes one.")
                 color: theme.muted
                 font.pixelSize: 11
                 wrapMode: Text.WordWrap

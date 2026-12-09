@@ -384,6 +384,36 @@ ApplicationWindow {
     }
 
     Connections {
+        target: channelSync
+
+        // One-way and add-only: YouTube's subscription set and this app's are
+        // allowed to differ (a channel unfollowed here keeps arriving from its
+        // public feed), so a sync never removes anything. Titles already in the
+        // store are kept -- they may have been corrected by hand.
+        function onFound(channels) {
+            let added = 0
+            for (let i = 0; i < channels.length; ++i) {
+                if (subscriptions.add(channels[i].id, channels[i].title))
+                    ++added
+            }
+            const others = channels.length - added
+            window.setStatus(added === 0
+                             ? qsTr("%1 channels on YouTube, all of them already followed")
+                               .arg(channels.length)
+                             : qsTr("added %1 channels from YouTube (%2 already followed)")
+                               .arg(added).arg(others), added === 0)
+            // The new channels have no feeds yet, so the list is refetched --
+            // forced, because the cache would otherwise answer for the old set.
+            if (added > 0)
+                feeds.refresh(subscriptions.entries, true)
+        }
+
+        function onFailed(message) {
+            window.setStatus(message, true)
+        }
+    }
+
+    Connections {
         target: player
 
         function onFinished() {

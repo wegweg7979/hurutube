@@ -13,6 +13,7 @@
 #include "codec.h"
 #include "config.h"
 #include "cookies.h"
+#include "channelsync.h"
 #include "feeds.h"
 #include "history.h"
 #include "player.h"
@@ -55,6 +56,8 @@ private slots:
     void cookiesLadderHonoursExplicitConfig();
     void cookiesLadderDoesNotLetAVisitorFileShadowFirefox();
     void cookiesLadderInheritsAndEndsEmpty();
+    void channelSyncReadsTheChannelList();
+    void channelSyncCookieHeaderIsSessionOnly();
     void restartReplacesARunningProcess();
     void restartStartsDirectlyWhenNothingIsRunning();
     void restartDoesNotWarnWhenItCanJustStart();
@@ -479,6 +482,68 @@ void HurutubeTests::cookiesLadderInheritsAndEndsEmpty()
     kind = QStringLiteral("stale");
     QVERIFY(Cookies::resolve(&kind, bare.path()).isEmpty());
     QVERIFY(kind.isEmpty());
+}
+
+// /feed/channels: the rows are `channelRenderer` objects inside ~1.9 MB of
+// ytInitialData, which is why only the pairs are scanned out of it. The fixture is
+// a real answer (three verbatim renderer objects, the surrounding page trimmed).
+void HurutubeTests::channelSyncReadsTheChannelList()
+{
+    QFile file(fixturePath(QStringLiteral("feed-channels.html")));
+    QVERIFY2(file.open(QIODevice::ReadOnly), qPrintable(file.fileName()));
+    const QByteArray html = file.readAll();
+
+    const QVariantList rows = ChannelSync::parse(html);
+    QCOMPARE(rows.size(), 3);
+    QCOMPARE(rows.at(0).toMap().value(QStringLiteral("id")).toString(),
+             QStringLiteral("UCIg9-a8AotX34IQYtrhSElg"));
+    QCOMPARE(rows.at(0).toMap().value(QStringLiteral("title")).toString(),
+             QStringLiteral("2b-frnk"));
+    QCOMPARE(rows.at(2).toMap().value(QStringLiteral("title")).toString(),
+             QStringLiteral("3D Countryballs Animations"));
+
+    // Every row is a channel id: nothing else can become a subscription.
+    for (const QVariant &row : rows) {
+        const QString id = row.toMap().value(QStringLiteral("id")).toString();
+        QVERIFY(id.startsWith(QStringLiteral("UC")));
+        QCOMPARE(id.size(), 24);
+    }
+
+    // A sign-in page is what an expired session gets instead of a list, and it must
+    // not read as an account that follows nobody.
+    QVERIFY(ChannelSync::parse(QByteArrayLiteral("<html><body>Sign in</body></html>")).isEmpty());
+}
+
+void HurutubeTests::channelSyncCookieHeaderIsSessionOnly()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString jar = dir.path() + QStringLiteral("/cookies.txt");
+    const qint64 now = 1800000000;
+    writeFile(jar, QStringLiteral(
+                       "# Netscape HTTP Cookie File\n"
+                       ".youtube.com\tTRUE\t/\tTRUE\t%1\tSID\tabc123\n"
+                       "#HttpOnly_.youtube.com\tTRUE\t/\tTRUE\t%1\t__Secure-3PSID\tdef456\n"
+                       ".google.com\tTRUE\t/\tTRUE\t%1\tCONSENT\tyes\n"
+                       // Another site's cookie, and an expired YouTube one: neither
+                       // may travel to YouTube.
+                       ".example.com\tTRUE\t/\tTRUE\t%1\tNID\tother\n"
+                       ".youtube.com\tTRUE\t/\tFALSE\t%2\tOLD\tgone\n"
+                       "garbage line\n")
+                       .arg(now + 3600).arg(now - 3600));
+
+    const QByteArray header = ChannelSync::cookieHeaderFor(jar, now);
+    QVERIFY(header.contains("SID=abc123"));
+    // The session cookies are the HttpOnly ones, so that prefix must not be read
+    // as a comment.
+    QVERIFY(header.contains("__Secure-3PSID=def456"));
+    QVERIFY(header.contains("CONSENT=yes"));
+    QVERIFY(!header.contains("NID=other"));
+    QVERIFY(!header.contains("OLD=gone"));
+
+    // No file at all is "no header", which makes sync report an honest reason
+    // instead of fetching the sign-in page.
+    QVERIFY(ChannelSync::cookieHeaderFor(dir.path() + QStringLiteral("/absent.txt"), now).isEmpty());
 }
 
 void HurutubeTests::restartReplacesARunningProcess()

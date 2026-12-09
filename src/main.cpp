@@ -24,6 +24,7 @@
 #include "codec.h"
 #include "config.h"
 #include "cookies.h"
+#include "channelsync.h"
 #include "feeds.h"
 #include "history.h"
 #include "player.h"
@@ -269,6 +270,9 @@ int main(int argc, char *argv[])
     // both, and neither touches the resolve path.
     Subscriptions subscriptions;
     Feeds feeds;
+    // Reading the account's own channel list (once, on demand) so a hundred
+    // subscriptions do not have to be typed in one at a time.
+    ChannelSync channelSync;
     // `--history` prints and exits whether or not --no-window is given: a flag
     // that silently does nothing when the window opens is worse than one that
     // does what it says.
@@ -323,6 +327,11 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("history"), &history);
     engine.rootContext()->setContextProperty(QStringLiteral("subscriptions"), &subscriptions);
     engine.rootContext()->setContextProperty(QStringLiteral("feeds"), &feeds);
+    engine.rootContext()->setContextProperty(QStringLiteral("channelSync"), &channelSync);
+    // The cookies FILE, when that is what the source is: the only shape
+    // ChannelSync can read (a browser's own store is the keyring's business).
+    engine.rootContext()->setContextProperty(QStringLiteral("cookiesFile"),
+                                             cookieIsFile ? cookieSource : QString());
     engine.rootContext()->setContextProperty(QStringLiteral("initialQuery"),
                                              argumentIsSearch ? argument : QString());
     engine.rootContext()->setContextProperty(QStringLiteral("initialUrl"),

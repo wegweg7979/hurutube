@@ -77,6 +77,21 @@ Popup {
                 enabled: !feeds.busy
                 onClicked: feeds.refresh(subscriptions.entries, true)
             }
+
+            // The account's own list, so a hundred channels do not have to be
+            // typed in. Add-only by design: YouTube's set and this app's set are
+            // allowed to differ, and only the pill's × unfollows anything.
+            Button {
+                flat: true
+                text: channelSync.busy ? qsTr("reading…") : qsTr("Sync from YouTube")
+                enabled: !channelSync.busy
+                ToolTip.visible: hovered
+                ToolTip.text: cookiesFile.length > 0
+                              ? qsTr("Add every channel you follow on YouTube")
+                              : qsTr("Needs a cookies file with a session — "
+                                     + "bin/refresh-cookies.sh writes one")
+                onClicked: channelSync.sync(cookiesFile)
+            }
         }
 
         // Following a channel, by anything that names one. A handle costs one
