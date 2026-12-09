@@ -162,7 +162,7 @@ QString describe(const QString &source, const QString &kind)
         return QObject::tr("no cookies — anonymous search only");
 
     if (kind != QStringLiteral("file"))
-        return QObject::tr("browser cookies: %1").arg(source);
+        return QObject::tr("browser cookies: %1 (sign-in not checked)").arg(source);
 
     int cookies = 0;
     int sessions = 0;

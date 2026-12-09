@@ -403,7 +403,7 @@ void HurutubeTests::cookiesDescribeTellsTheTruth()
     // A browser is named and nothing more: nothing here reads a browser's
     // database, so this wording must not claim to know whether it holds a session.
     QCOMPARE(Cookies::describe(QStringLiteral("firefox"), QStringLiteral("browser")),
-             QStringLiteral("browser cookies: firefox"));
+             QStringLiteral("browser cookies: firefox (sign-in not checked)"));
 
     // A file of visitor cookies must not read as signed in. That false claim is
     // exactly what this wording exists to prevent.
