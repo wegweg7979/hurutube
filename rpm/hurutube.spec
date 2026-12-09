@@ -13,7 +13,7 @@
 %global debug_package %{nil}
 
 Name:           hurutube
-Version:        0.1.15
+Version:        0.1.16
 Release:        1%{?dist}
 Summary:        A small YouTube player: search, watch, and no Shorts
 
@@ -94,6 +94,27 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/hurutube.desktop
 %{_datadir}/applications/hurutube.desktop
 
 %changelog
+* Wed Dec 09 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.16-1
+- The channel popup can read the account's own subscription list: Sync from YouTube
+  fetches /feed/channels with the session and adds the channels this app does not
+  follow yet. Add-only and one-way by design -- a channel unfollowed here keeps
+  arriving from its public feed, so only the pill's x unfollows anything. Measured
+  against the real account: 95 rows.
+- The cookie status line no longer implies a sign-in it cannot see. A browser named
+  by config.toml or found by the ladder used to print "browser cookies: firefox",
+  which reads as signed in while nothing in the app reads a browser's own store;
+  it now says the sign-in is not checked.
+- bin/refresh-cookies.sh exports the session from the browser that is signed in. The
+  distro's yt-dlp can read the keyring, the standalone build this app calls cannot,
+  so the export happens once and the app resolves with --cookies afterwards.
+  Measured 2026-12-09: two videos whose media URL answered 403 on every anonymous
+  retry fetched 206 with a session jar, at the same minute.
+- fetch_pot=always is available behind fetch_pot = on in config.toml, in the same
+  --extractor-args as the client (yt-dlp takes per-extractor settings as one
+  ;-separated list). It is off by default: with the PO token provider installed the
+  result measured 7 of 8 videos either way, and a real session was what moved the
+  same videos from 403 to 206.
+- hurutube_tests 48 passed.
 * Tue Dec 08 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.15-1
 - W opens the video in the browser, and a wall give-up says so. The wall is a property
   of the CLIENT, not of the video: measured 2026-12-08 on this machine, the same video
