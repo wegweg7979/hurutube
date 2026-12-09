@@ -13,7 +13,7 @@
 %global debug_package %{nil}
 
 Name:           hurutube
-Version:        0.1.17
+Version:        0.1.18
 Release:        1%{?dist}
 Summary:        A small YouTube player: search, watch, and no Shorts
 
@@ -98,6 +98,17 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/hurutube.desktop
 %{_datadir}/applications/hurutube.desktop
 
 %changelog
+* Wed Dec 09 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.18-1
+- The cookie refresh added in 0.1.17 was inert, and testing it on a real install
+  showed why: yt-dlp REWRITES the file passed with --cookies when it exits (measured:
+  the mtime moved and the file shrank as expired rows were dropped). Every resolve
+  the app made advanced the jar's timestamp, so "older than cookies_refresh_days"
+  effectively never came true while the app was in use.
+- The helper now writes <jar>.exported after a real export, and the app ages the
+  session by that stamp; an install from before the stamp falls back to the jar's age
+  once. Verified both ways: a jar aged 30 days with a fresh stamp is left alone, a
+  stamp aged 9 days is refreshed (214 cookies, 24 session).
+- hurutube_tests 51 passed.
 * Wed Dec 09 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.17-1
 - A stream that stops with more than a minute of media left is no longer treated
   as a finished video. Measured on other Qt clients (Red ADR-008, 2026-12-01):
