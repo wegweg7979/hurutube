@@ -31,4 +31,11 @@ QString readFrom(const QString &filePath, const QString &key);
 bool flag(const QString &key, bool fallback);
 bool flagFrom(const QString &filePath, const QString &key, bool fallback);
 
+// A whole-number setting (`cookies_refresh_days = 7`). Anything that is not a
+// number keeps `fallback`, for the same reason flagFrom does: this file cannot be
+// rewritten, so a typo must not silently change behaviour. A NEGATIVE or 0 value is
+// a number and is returned as written -- 0 is how "never refresh" is spelled.
+int number(const QString &key, int fallback);
+int numberFrom(const QString &filePath, const QString &key, int fallback);
+
 }  // namespace Config

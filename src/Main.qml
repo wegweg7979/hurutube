@@ -414,6 +414,18 @@ ApplicationWindow {
     }
 
     Connections {
+        target: cookieRefresh
+
+        // The jar is re-exported in the background when it is older than
+        // `cookies_refresh_days`; say so, because a silent 10-second network call at
+        // startup is exactly the kind of thing that reads as the app being slow.
+        function onDone(message, isError) {
+            if (message.length > 0)
+                window.setStatus(message, isError)
+        }
+    }
+
+    Connections {
         target: player
 
         function onFinished() {

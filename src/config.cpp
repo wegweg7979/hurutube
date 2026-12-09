@@ -56,4 +56,19 @@ bool flagFrom(const QString &filePath, const QString &key, bool fallback)
     return fallback;
 }
 
+int number(const QString &key, int fallback)
+{
+    return numberFrom(path(), key, fallback);
+}
+
+int numberFrom(const QString &filePath, const QString &key, int fallback)
+{
+    const QString value = readFrom(filePath, key);
+    if (value.isEmpty())
+        return fallback;
+    bool ok = false;
+    const int parsed = value.toInt(&ok);
+    return ok ? parsed : fallback;
+}
+
 }  // namespace Config

@@ -83,6 +83,14 @@ public:
     QString codecStatus() const { return Codec::describe(m_codec, m_capability); }
     QString codecSummary() const { return Codec::summary(m_codec, m_capability); }
 
+    // A stream that stops with more than a minute of media left did not finish.
+    // Measured by other Qt clients (Red ADR-008, 2026-12-01) and consistent with
+    // this app's own wall notes: YouTube attests the CLIENT before it keeps serving
+    // media, and a client it stops trusting is cut off about a minute in -- a clean
+    // end-file, not a 403 and not a dead link. Pure, so the rule is tested without an
+    // engine.
+    static bool endedEarly(double position, double duration);
+
     void setVolume(int volume);
     Q_INVOKABLE void setVolumeFromQml(int volume) { setVolume(volume); }
 
@@ -183,6 +191,9 @@ private:
     void handleLine(const QByteArray &line);
     void handleProperty(int id, const QJsonValue &value);
     void setError(const QString &message);
+    // The end of a stream that was cut off: forget the URL, re-resolve once with
+    // the session (identity is what was judged) and resume where it stopped.
+    void handleCutShort();
     void observe(int id, const QString &property);
     void connectSocket();
     void handleEngineExit(int code, QProcess::ExitStatus status);

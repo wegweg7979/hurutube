@@ -25,6 +25,7 @@
 #include "config.h"
 #include "cookies.h"
 #include "channelsync.h"
+#include "cookierefresh.h"
 #include "feeds.h"
 #include "history.h"
 #include "player.h"
@@ -273,6 +274,8 @@ int main(int argc, char *argv[])
     // Reading the account's own channel list (once, on demand) so a hundred
     // subscriptions do not have to be typed in one at a time.
     ChannelSync channelSync;
+    // Re-exports an aging session jar at startup, through the packaged helper.
+    CookieRefresh cookieRefresh;
     // `--history` prints and exits whether or not --no-window is given: a flag
     // that silently does nothing when the window opens is worse than one that
     // does what it says.
@@ -354,6 +357,7 @@ int main(int argc, char *argv[])
     // because the file is C++'s to read.
     engine.rootContext()->setContextProperty(QStringLiteral("autoplayDefault"),
                                              Config::flag(QStringLiteral("autoplay"), false));
+    engine.rootContext()->setContextProperty(QStringLiteral("cookieRefresh"), &cookieRefresh);
 
     // The engine comes up here, after the cookie source is set: setCookieSource()
     // restarts a *running* engine when the source changes, so starting it in the
@@ -367,6 +371,20 @@ int main(int argc, char *argv[])
     engine.loadFromModule("hurutube", "Main");
     if (engine.rootObjects().isEmpty())
         return 1;
+
+    // A session jar is a snapshot and session cookies rotate, so a jar older than
+    // `cookies_refresh_days` (default 7, `0` = never) is re-exported at startup, in
+    // the background, through the helper the package installs. Nothing waits on it:
+    // a stale jar still resolves, it just resolves worse -- measured 2026-12-09, the
+    // 403-vs-206 difference between an anonymous client and one holding a session.
+    QObject::connect(&cookieRefresh, &CookieRefresh::done, &cookieRefresh, [](const QString &m, bool err) {
+        qInfo().noquote() << (err ? "hurutube: cookie refresh failed:" : "hurutube: cookie refresh:")
+                          << m;
+    });
+    if (cookieIsFile) {
+        cookieRefresh.run(cookieSource, Config::read(QStringLiteral("cookies_from")),
+                          Config::number(QStringLiteral("cookies_refresh_days"), 7));
+    }
 
     return app.exec();
 }

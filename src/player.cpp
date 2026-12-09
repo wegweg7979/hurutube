@@ -372,6 +372,17 @@ void Player::restartRunningEngine()
     startEngine();
 }
 
+bool Player::endedEarly(double position, double duration)
+{
+    if (duration <= 0)
+        return false;   // nothing to compare against: a load failure names itself
+    if (position <= 0)
+        return false;   // never started -- that is a load failure too
+    // A minute is the measured size of the gap (Red: media cut ~60 s in), and it is
+    // generous enough that a video that ends two seconds early is still "finished".
+    return position + 60.0 < duration;
+}
+
 void Player::startEngine()
 {
     if (m_process.state() != QProcess::NotRunning) {
@@ -1164,6 +1175,50 @@ void Player::fallBackToMpv()
     resolveNextInQueue();
 }
 
+// A stream that stops with more than a minute of media left did not finish, and the
+// URL was being served a second earlier -- so this is not a dead link. What changed
+// is what YouTube thinks of the CLIENT: Red measured the same on QtWebEngine (ADR-008,
+// 2026-12-01) -- a fingerprint the server stops trusting gets media cut about a
+// minute in, on 5 of 12 sessions, as a CLEAN end-file that looks like a finished video.
+// So: drop the cached URL, ask again WITH the session (identity is what was judged)
+// and resume where it stopped rather than from the top.
+void Player::handleCutShort()
+{
+    const QString url = m_currentUrl;
+    const double stoppedAt = m_position;
+    qInfo().noquote() << "hurutube: the stream stopped at"
+                      << QString::number(stoppedAt, 'f', 1) << "of"
+                      << QString::number(m_duration, 'f', 1)
+                      << "s -- an attestation cut, not a finished video | host:"
+                      << QUrl(url).host() << "| retried:" << m_retried;
+    if (url.isEmpty())
+        return;
+
+    // It stopped mid-file: the URL is dead for us whatever the cause was.
+    forget(url);
+
+    if (m_retried || m_shuttingDown) {
+        m_playing = false;
+        emit stateChanged();
+        setError(tr("YouTube stopped sending the stream after %1 s — that is the player "
+                    "attestation check, not a broken link. Press W to play it in the "
+                    "browser.").arg(QString::number(stoppedAt, 'f', 0)));
+        return;
+    }
+
+    m_retried = true;
+    m_currentStart = stoppedAt > 5 ? stoppedAt : m_currentStart;
+    m_position = 0;
+    emit positionChanged();
+    m_pendingPlay = {url};
+    if (!m_awaitingPlay) {
+        m_awaitingPlay = true;
+        emit resolvingChanged();
+    }
+    m_playTimeout.start(kPlayResolveTimeoutMs);
+    startResolve(url, hasCookieSource());
+}
+
 void Player::replayWithoutCache(const QString &url, double start, const QString &title)
 {
     // The pre-resolved URL expired between the resolve and the play (or died
@@ -1376,6 +1431,12 @@ void Player::handleLine(const QByteArray &line)
     if (name == QStringLiteral("end-file")) {
         const QString reason = event.value(QStringLiteral("reason")).toString();
         if (reason == QStringLiteral("eof")) {
+            // A clean end is NOT the same as a finished video: an attestation cut
+            // arrives as eof too (measured on other Qt clients -- Red ADR-008).
+            if (endedEarly(m_position, m_duration)) {
+                handleCutShort();
+                return;
+            }
             emit finished();
             return;
         }
@@ -1398,6 +1459,7 @@ void Player::handleLine(const QByteArray &line)
             qInfo().noquote() << "hurutube: the engine ended the stream as an error"
                               << (said.isEmpty() ? QStringLiteral("(no reason given)") : said)
                               << "| host:" << QUrl(m_currentUrl).host()
+                              << "| pos:" << m_position << "of" << m_duration
                               << "| retried:" << m_retried;
             // A dead pre-resolved URL is the likeliest cause, and it is worth
             // one slow retry rather than an error the user cannot act on.
@@ -1421,8 +1483,15 @@ void Player::handleLine(const QByteArray &line)
                 return;
             }
             // Say what went wrong rather than looking like a finished video.
-            setError(tr("mpv could not play that video%1")
-                         .arg(said.isEmpty() ? QString() : QStringLiteral(": ") + said));
+            if (endedEarly(m_position, m_duration)) {
+                setError(tr("YouTube stopped sending the stream after %1 s — that is the "
+                            "player attestation check, not a broken link. Press W to play "
+                            "it in the browser.")
+                             .arg(QString::number(m_position, 'f', 0)));
+            } else {
+                setError(tr("mpv could not play that video%1")
+                             .arg(said.isEmpty() ? QString() : QStringLiteral(": ") + said));
+            }
             m_playing = false;
             emit stateChanged();
         }

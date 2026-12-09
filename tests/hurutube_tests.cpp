@@ -14,6 +14,7 @@
 #include "config.h"
 #include "cookies.h"
 #include "channelsync.h"
+#include "cookierefresh.h"
 #include "feeds.h"
 #include "history.h"
 #include "player.h"
@@ -58,6 +59,9 @@ private slots:
     void cookiesLadderInheritsAndEndsEmpty();
     void channelSyncReadsTheChannelList();
     void channelSyncCookieHeaderIsSessionOnly();
+    void configNumberReader();
+    void cookieRefreshUsesTheJarAge();
+    void playerEndedEarlyIsACut();
     void restartReplacesARunningProcess();
     void restartStartsDirectlyWhenNothingIsRunning();
     void restartDoesNotWarnWhenItCanJustStart();
@@ -544,6 +548,60 @@ void HurutubeTests::channelSyncCookieHeaderIsSessionOnly()
     // No file at all is "no header", which makes sync report an honest reason
     // instead of fetching the sign-in page.
     QVERIFY(ChannelSync::cookieHeaderFor(dir.path() + QStringLiteral("/absent.txt"), now).isEmpty());
+}
+
+void HurutubeTests::configNumberReader()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString file = dir.path() + QStringLiteral("/config.toml");
+
+    writeFile(file, QStringLiteral("cookies_refresh_days = 7   # a comment\n"));
+    QCOMPARE(Config::numberFrom(file, QStringLiteral("cookies_refresh_days"), 3), 7);
+
+    // Absent, and a value that is not a number: both keep the caller's default,
+    // because this file cannot be rewritten and a typo must not change behaviour.
+    QCOMPARE(Config::numberFrom(file, QStringLiteral("absent"), 3), 3);
+    writeFile(file, QStringLiteral("cookies_refresh_days = seven\n"));
+    QCOMPARE(Config::numberFrom(file, QStringLiteral("cookies_refresh_days"), 3), 3);
+
+    // 0 is a number and means "never refresh" -- not a missing key.
+    writeFile(file, QStringLiteral("cookies_refresh_days = 0\n"));
+    QCOMPARE(Config::numberFrom(file, QStringLiteral("cookies_refresh_days"), 3), 0);
+}
+
+void HurutubeTests::cookieRefreshUsesTheJarAge()
+{
+    const qint64 now = 1800000000;
+    const qint64 day = 24 * 60 * 60;
+
+    QVERIFY(!CookieRefresh::isStale(now - 2 * day, now, 7));
+    QVERIFY(CookieRefresh::isStale(now - 8 * day, now, 7));
+    // Exactly on the boundary counts as stale: the whole point is not to sit one
+    // more session on a jar that is a week old.
+    QVERIFY(CookieRefresh::isStale(now - 7 * day, now, 7));
+
+    // Never, when asked never; and an absent file is the caller's problem, not a
+    // reason to shell out to a browser export.
+    QVERIFY(!CookieRefresh::isStale(now - 365 * day, now, 0));
+    QVERIFY(!CookieRefresh::isStale(now - 365 * day, now, -1));
+    QVERIFY(!CookieRefresh::isStale(0, now, 7));
+    // A jar stamped in the future (clock skew) must not spin the refresher.
+    QVERIFY(!CookieRefresh::isStale(now + day, now, 7));
+}
+
+void HurutubeTests::playerEndedEarlyIsACut()
+{
+    // The measured shape: media stops about a minute in, whatever the length.
+    QVERIFY(Player::endedEarly(60, 600));
+    QVERIFY(Player::endedEarly(61.5, 213));
+    // A video that ran out, and one that ended a couple of seconds short of the
+    // reported duration, are finished videos.
+    QVERIFY(!Player::endedEarly(600, 600));
+    QVERIFY(!Player::endedEarly(598, 600));
+    // Nothing known yet: that is a load failure, which names itself -- not a cut.
+    QVERIFY(!Player::endedEarly(0, 600));
+    QVERIFY(!Player::endedEarly(60, 0));
 }
 
 void HurutubeTests::restartReplacesARunningProcess()
