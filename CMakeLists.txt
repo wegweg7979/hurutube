@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.21)
 # Keep in step with rpm/hurutube.spec's Version: -- it feeds --version.
-project(hurutube VERSION 0.1.18 LANGUAGES CXX)
+project(hurutube VERSION 0.1.19 LANGUAGES CXX)
 include(GNUInstallDirs)
 
 set(CMAKE_CXX_STANDARD 17)

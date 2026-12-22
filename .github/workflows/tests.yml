@@ -8,13 +8,14 @@ on:
 jobs:
   test:
     runs-on: ubuntu-24.04
+    container:
+      image: registry.fedoraproject.org/fedora:45
     steps:
       - uses: actions/checkout@v4
       - name: Install build dependencies
         run: |
-          sudo apt-get update
-          sudo apt-get install -y \
+          dnf -y install \
             cmake g++ make \
-            qt6-base-dev qt6-declarative-dev
+            qt6-qtbase-devel qt6-qtdeclarative-devel
       - name: Build and test
         run: ./bin/test

@@ -27,7 +27,7 @@
 #include <unistd.h>
 
 #ifndef HURUTUBE_VERSION
-#define HURUTUBE_VERSION "0.1.18"
+#define HURUTUBE_VERSION "0.1.19"
 #endif
 
 #include "codec.h"

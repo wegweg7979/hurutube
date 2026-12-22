@@ -13,7 +13,7 @@
 %global debug_package %{nil}
 
 Name:           hurutube
-Version:        0.1.18
+Version:        0.1.19
 Release:        1%{?dist}
 Summary:        A small YouTube player: search, watch, and no Shorts
 
@@ -99,6 +99,41 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/hurutube.desktop
 %{_datadir}/applications/hurutube.desktop
 
 %changelog
+* Tue Dec 22 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.19-1
+- A review pass over the whole app, verified with build + tests (52 passed).
+  The vainfo probe is now asynchronous -- it used to block startup for its
+  full timeout when the driver was slow, and the answer is adopted when it
+  lands, restarting the engine only if the effective codec changes. A crashed
+  mpv engine restarts a bounded 3 times with backoff (budget reset on the
+  first successful load), and a down engine revives on the next play instead
+  of leaving playback dead until an app restart. A cache-fresh play cancels
+  any play still waiting on the previous row's resolve, so a stale pending
+  play can no longer hijack the video. Resolves now try cookies FIRST (they
+  defeat YouTube's anonymous throttle) with the anonymous retry as fallback.
+  One GUI instance per user (lock file in the runtime dir), SIGTERM/SIGINT
+  quit through the event loop via a self-pipe, --version wired to the CMake
+  project version, and --search is headless on its own.
+- Search and feed listings no longer hold `busy` forever: a yt-dlp that
+  cannot start or never finishes is reported and bounded (60s/30s), the
+  blocking waitForStarted on the UI thread is gone, network requests carry
+  15s transfer timeouts, and an empty search on stale API credentials retries
+  once with fresh ones before concluding there are no results.
+- The theme watcher was armed but never connected to its debounce, so a theme
+  switch was only seen at the next app start; the hyprctl rounding poll is
+  now asynchronous, and Theme's destructor disconnects its process first.
+- Cookie handling is domain-safe: dot-boundary checks mean evilyoutube.com
+  is not YouTube, in both the sync header and the session counting. The
+  config parser is structural, so a quoted cookies_file value may contain
+  '#'. Channel ids are charset-validated bare and in queries. Cached feed
+  and history rows get their required views/url backfilled. The resolves
+  cache cap now applies in memory too, and a future stamp no longer reads
+  as fresh forever. ChannelSync frees its superseded replies.
+- Every single-key shortcut now stands down while typing in ANY field (the
+  Channels popup's follow field used to quit the app on Q and seek on the
+  arrows), the history clear-confirm disarms when the pane closes, and the
+  cookie jar is born 0600. cmake --install lays down the same four files as
+  the spec. README and spec description rewritten to describe subscriptions,
+  sync, and the headless modes.
 * Wed Dec 09 2026 wegweg7979 <diode-crumble-0h@icloud.com> - 0.1.18-1
 - The cookie refresh added in 0.1.17 was inert, and testing it on a real install
   showed why: yt-dlp REWRITES the file passed with --cookies when it exits (measured:
