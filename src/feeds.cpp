@@ -48,8 +48,27 @@ Feeds::Feeds(QObject *parent, const QString &ytdlpBinary, const QString &cachePa
     connect(&m_lookup, &QProcess::readyReadStandardOutput, this, [this] {
         m_lookupOutput += m_lookup.readAllStandardOutput();
     });
+    connect(&m_lookup, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            // No finished() follows a failed start: report it here rather
+            // than leaving `busy` set until the timeout.
+            m_lookupTimeout.stop();
+            emit busyChanged();
+            emit failed(tr("could not look that channel up"));
+        }
+    });
+    m_lookupTimeout.setSingleShot(true);
+    connect(&m_lookupTimeout, &QTimer::timeout, this, [this] {
+        if (m_lookup.state() != QProcess::NotRunning)
+            m_lookup.kill();   // its finished() reports the failure, once
+        else {
+            emit busyChanged();
+            emit failed(tr("could not look that channel up"));
+        }
+    });
     connect(&m_lookup, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
             [this](int code, QProcess::ExitStatus status) {
+                m_lookupTimeout.stop();
                 const QByteArray output = m_lookupOutput;
                 m_lookupOutput.clear();
                 emit busyChanged();
@@ -79,6 +98,14 @@ Feeds::~Feeds()
     // destroying and that wait emits finished(), whose handler would touch members
     // this destructor has already begun tearing down.
     m_lookup.disconnect();
+    // The network half of the same trap, which this class used to miss:
+    // in-flight replies are owned by m_net and still connected to `this`
+    // while members are being destroyed, so a finished() delivered during
+    // teardown would run handleChannelReply() on a partial object.
+    for (QNetworkReply *reply : m_net.findChildren<QNetworkReply*>()) {
+        reply->disconnect(this);
+        reply->abort();
+    }
     if (m_lookup.state() != QProcess::NotRunning) {
         m_lookup.kill();
         m_lookup.waitForFinished(500);
@@ -149,6 +176,13 @@ QVariantList Feeds::parse(const QByteArray &xml, const QString &channelId,
                        QStringLiteral("https://i.ytimg.com/vi/%1/mqdefault.jpg").arg(id));
         }
         row.insert(QStringLiteral("url"), QStringLiteral("https://www.youtube.com/watch?v=%1").arg(id));
+        // The delegate *requires* `views` (VideoDelegate.qml): an entry with
+        // no media:statistics must get the empty default here, or the row
+        // fails to be created at all ("Required property views was not
+        // initialized") -- the same shape the `seconds` fix in search.cpp
+        // already hit once.
+        if (!row.contains(QStringLiteral("views")))
+            row.insert(QStringLiteral("views"), QString());
         rows.append(row);
     };
 
@@ -284,12 +318,21 @@ void Feeds::load()
         cached.fetched = qint64(entry.value(QStringLiteral("fetched")).toDouble());
         cached.title = entry.value(QStringLiteral("title")).toString();
         for (const QVariant &row : entry.value(QStringLiteral("rows")).toList()) {
-            const QVariantMap map = row.toMap();
+            QVariantMap map = row.toMap();
             // A row without an id or a URL cannot be played: drop it here rather
             // than hand the list something that does nothing.
-            if (map.value(QStringLiteral("id")).toString().size() != kIdLength)
+            const QString rowId = map.value(QStringLiteral("id")).toString();
+            if (rowId.size() != kIdLength)
                 continue;
-            cached.rows.append(row);
+            // Backfill the delegate's required keys on rows cached by an
+            // older build (views/url above): a missing required property
+            // means the row is never created.
+            if (!map.contains(QStringLiteral("views")))
+                map.insert(QStringLiteral("views"), QString());
+            if (map.value(QStringLiteral("url")).toString().isEmpty())
+                map.insert(QStringLiteral("url"),
+                           QStringLiteral("https://www.youtube.com/watch?v=%1").arg(rowId));
+            cached.rows.append(map);
         }
         // Kept even when it has no rows: see the note in handleChannelReply.
         m_cache.insert(it.key(), cached);
@@ -444,5 +487,6 @@ void Feeds::addChannel(const QString &text)
                       QStringLiteral("1"), QStringLiteral("-J"), QStringLiteral("--no-warnings"),
                       url},
                      QStringLiteral("the channel lookup"));
+    m_lookupTimeout.start(30000);
     emit busyChanged();
 }

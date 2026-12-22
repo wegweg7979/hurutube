@@ -11,15 +11,24 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLockFile>
 #include <QProcess>
+#include <QSocketNotifier>
+#include <QStandardPaths>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QTextStream>
 #include <QTimer>
 
 #include <csignal>
+#include <fcntl.h>
 #include <functional>
 #include <memory>
+#include <unistd.h>
+
+#ifndef HURUTUBE_VERSION
+#define HURUTUBE_VERSION "0.1.18"
+#endif
 
 #include "codec.h"
 #include "config.h"
@@ -47,10 +56,16 @@ namespace {
 bool needsGui(int argc, char *argv[])
 {
     for (int i = 1; i < argc; ++i) {
-        const QLatin1String argument(argv[i]);
+        const QString argument = QString::fromLocal8Bit(argv[i]);
+        // --search prints and exits (it no longer needs --no-window to mean
+        // that), in its --search=… and -s/… attached forms too.
         if (argument == QLatin1String("--no-window") || argument == QLatin1String("--status")
             || argument == QLatin1String("--history") || argument == QLatin1String("--help")
-            || argument == QLatin1String("-h") || argument == QLatin1String("--version"))
+            || argument == QLatin1String("-h") || argument == QLatin1String("--version")
+            || argument == QLatin1String("--search") || argument.startsWith(QStringLiteral("--search="))
+            || argument == QLatin1String("-s")
+            || (argument.startsWith(QStringLiteral("-s")) && argument.size() > 2
+                && !argument.startsWith(QStringLiteral("--"))))
             return false;
     }
     return true;
@@ -62,9 +77,21 @@ bool needsGui(int argc, char *argv[])
 // processes after a few test runs. Quitting through the event loop instead lets
 // Player's destructor stop the engine. (Player also clears leftovers at startup,
 // because SIGKILL and a crash cannot be caught at all.)
+//
+// The handler itself may only touch async-signal-safe things, and
+// QCoreApplication::quit() is not one of them (it takes locks and posts
+// events). So the handler writes a byte to a self-pipe -- write() is safe --
+// and a QSocketNotifier in main() turns that into quit() on the event loop,
+// where it belongs.
+int g_signalPipeWrite = -1;
+
 void requestQuit(int)
 {
-    QCoreApplication::quit();
+    if (g_signalPipeWrite >= 0) {
+        const char byte = 'q';
+        const ssize_t ignored = ::write(g_signalPipeWrite, &byte, 1);
+        (void)ignored;
+    }
 }
 
 // Headless runs, so every path (network, parsing, refusal rules) can be driven
@@ -225,9 +252,51 @@ int main(int argc, char *argv[])
             : static_cast<QCoreApplication *>(new QCoreApplication(argc, argv)));
     QCoreApplication &app = *application;
     app.setApplicationName(QStringLiteral("hurutube"));
-    std::signal(SIGTERM, requestQuit);
-    std::signal(SIGINT, requestQuit);
+    app.setApplicationVersion(QStringLiteral(HURUTUBE_VERSION));
     app.setOrganizationName(QStringLiteral("hurunagus"));
+
+    // One window per user. The mpv IPC socket path is fixed, so a second
+    // GUI instance would SIGTERM the first instance's engine (the stale-
+    // engine sweep cannot tell them apart) and both would rewrite the same
+    // state files last-writer-wins. Headless commands stay unlocked: they
+    // only read, or search without touching the engine/socket.
+    std::unique_ptr<QLockFile> instanceLock;
+    if (gui) {
+        const QString runtimeDir = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation);
+        const QString lockPath =
+            !runtimeDir.isEmpty()
+                ? runtimeDir + QStringLiteral("/hurutube.lock")
+                : QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation)
+                      + QStringLiteral("/hurutube/hurutube.lock");
+        QDir().mkpath(QFileInfo(lockPath).absolutePath());
+        instanceLock = std::make_unique<QLockFile>(lockPath);
+        if (!instanceLock->tryLock(100)) {
+            QTextStream(stderr) << "error: hurutube is already running" << Qt::endl;
+            return 1;
+        }
+    }
+
+    // SIGTERM/SIGINT -> quit through the event loop, via the self-pipe
+    // described at requestQuit(). Installed before anything that cares.
+    int signalPipe[2];
+    std::unique_ptr<QSocketNotifier> signalNotifier;
+    if (::pipe(signalPipe) == 0) {
+        for (int fd : signalPipe) {
+            ::fcntl(fd, F_SETFL, ::fcntl(fd, F_GETFL) | O_NONBLOCK);
+            ::fcntl(fd, F_SETFD, ::fcntl(fd, F_GETFD) | FD_CLOEXEC);
+        }
+        g_signalPipeWrite = signalPipe[1];
+        signalNotifier = std::make_unique<QSocketNotifier>(signalPipe[0], QSocketNotifier::Read,
+                                                           &app);
+        QObject::connect(signalNotifier.get(), &QSocketNotifier::activated, &app, [fd = signalPipe[0]] {
+            char buffer[16];
+            while (::read(fd, buffer, sizeof(buffer)) > 0) {
+            }
+            QCoreApplication::quit();
+        });
+        std::signal(SIGTERM, requestQuit);
+        std::signal(SIGINT, requestQuit);
+    }
     // The GUI-only bits: a display name, the Wayland app_id that ties this window
     // to hurutube.desktop, and the themed icon. All three need a QGuiApplication,
     // which a headless run deliberately does not have.
@@ -241,6 +310,7 @@ int main(int argc, char *argv[])
     parser.setApplicationDescription(
         QStringLiteral("A small YouTube player. Video plays in mpv; Shorts are refused."));
     parser.addHelpOption();
+    parser.addVersionOption();
     QCommandLineOption searchOption({QStringLiteral("s"), QStringLiteral("search")},
                                     QStringLiteral("search and print the results"), QStringLiteral("query"));
     QCommandLineOption jsonOption(QStringLiteral("json"), QStringLiteral("with --search/--history: print JSON"));
@@ -308,7 +378,10 @@ int main(int argc, char *argv[])
 
     const QString query = parser.value(searchOption).trimmed();
     const bool asJson = parser.isSet(jsonOption);
-    if (!query.isEmpty() && parser.isSet(noWindowOption)) {
+    // --search means "print the results": headless on its own. (It used to
+    // need --no-window too, and without it opened the GUI and ignored the
+    // query -- the opposite of what its help text says.)
+    if (!query.isEmpty()) {
         const QString wanted = query;
         return runHeadless(youtube, [wanted](Search &s) { s.open(wanted); }, asJson);
     }

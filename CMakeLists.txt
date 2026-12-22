@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
-project(hurutube LANGUAGES CXX)
+# Keep in step with rpm/hurutube.spec's Version: -- it feeds --version.
+project(hurutube VERSION 0.1.18 LANGUAGES CXX)
+include(GNUInstallDirs)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -30,6 +32,7 @@ target_compile_options(hurutube_core PUBLIC -Wall -Wextra)
 # ships inside the binary is never resolved through that cache.
 qt_add_executable(hurutube src/main.cpp)
 target_link_libraries(hurutube PRIVATE hurutube_core)
+target_compile_definitions(hurutube PRIVATE HURUTUBE_VERSION="${PROJECT_VERSION}")
 
 set(hurutube_qml_files
   Main.qml
@@ -71,3 +74,14 @@ set_tests_properties(hurutube_tests PROPERTIES ENVIRONMENT QT_QPA_PLATFORM=offsc
 # The fixture tests read a real search payload from the source tree.
 target_compile_definitions(hurutube_tests PRIVATE
   HURUTUBE_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+
+# A plain `cmake --install` puts the same four files down that
+# rpm/hurutube.spec's %install does (the spec installs by hand from the build
+# tree, so this changes nothing for COPR).
+install(TARGETS hurutube RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(PROGRAMS ${CMAKE_CURRENT_SOURCE_DIR}/bin/refresh-cookies.sh
+        DESTINATION ${CMAKE_INSTALL_BINDIR} RENAME hurutube-refresh-cookies)
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/pkgbuild/hurutube.desktop
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES ${CMAKE_CURRENT_SOURCE_DIR}/pkgbuild/hurutube.svg
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)

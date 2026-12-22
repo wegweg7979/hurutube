@@ -41,6 +41,11 @@ ApplicationWindow {
     // `autoplay = on`; N (or the footer button) flips it for the session,
     // because config.toml is read-only on purpose (config.h).
     property bool autoAdvance: autoplayDefault
+    // True while any text field has the keyboard. Single-key shortcuts must
+    // stand down then: the guard used to be only the search field, which
+    // left the Channels popup's follow field (and the R, ? and / shortcuts,
+    // which had no guard at all) firing while the user typed.
+    readonly property bool typing: searchField.activeFocus || channelsMenu.typing
 
     // A rotating bit of flavour text in the header, the way Omarchy's shell
     // panels idle on theirs ("Herding headsets"). Pure dressing, no function.
@@ -751,15 +756,24 @@ ApplicationWindow {
     }
 
     Shortcut {
-        sequences: [StandardKey.Find, "Ctrl+L", "/"]
+        sequences: [StandardKey.Find, "Ctrl+L"]
         autoRepeat: false
+        onActivated: searchField.forceActiveFocus()
+    }
+
+    // "/" on its own so it can stand down while typing: always-enabled, it
+    // also consumed the "/" keystroke inside the search field itself.
+    Shortcut {
+        sequence: "/"
+        autoRepeat: false
+        enabled: !window.typing
         onActivated: searchField.forceActiveFocus()
     }
 
     Shortcut {
         sequence: "Space"
         autoRepeat: false
-        enabled: !searchField.activeFocus && !window.helpOpen && !window.historyOpen
+        enabled: !window.typing && !window.helpOpen && !window.historyOpen
         onActivated: {
             // Space acts on what you are pointing at. Pausing is only right when
             // the highlighted row IS the video that is playing -- so pointing
@@ -777,41 +791,41 @@ ApplicationWindow {
 
     Shortcut {
         sequence: "Left"
-        enabled: !searchField.activeFocus && window.current !== null
+        enabled: !window.typing && window.current !== null
         onActivated: player.seekRelative(-10)
     }
 
     Shortcut {
         sequence: "W"
         autoRepeat: false
-        enabled: !searchField.activeFocus && !window.historyOpen && !window.helpOpen
+        enabled: !window.typing && !window.historyOpen && !window.helpOpen
         onActivated: window.openCurrentInBrowser()
     }
 
     Shortcut {
         sequence: "Right"
-        enabled: !searchField.activeFocus && window.current !== null
+        enabled: !window.typing && window.current !== null
         onActivated: player.seekRelative(10)
     }
 
     Shortcut {
         sequence: "Down"
         autoRepeat: false
-        enabled: !searchField.activeFocus && !window.historyOpen && !window.helpOpen
+        enabled: !window.typing && !window.historyOpen && !window.helpOpen
         onActivated: list.incrementCurrentIndex()
     }
 
     Shortcut {
         sequence: "Up"
         autoRepeat: false
-        enabled: !searchField.activeFocus && !window.historyOpen && !window.helpOpen
+        enabled: !window.typing && !window.historyOpen && !window.helpOpen
         onActivated: list.decrementCurrentIndex()
     }
 
     Shortcut {
         sequence: "Return"
         autoRepeat: false
-        enabled: !searchField.activeFocus && !window.historyOpen && !window.helpOpen
+        enabled: !window.typing && !window.historyOpen && !window.helpOpen
         onActivated: {
             if (list.currentIndex >= 0 && list.currentIndex < results.count)
                 window.playRow(results.get(list.currentIndex), false)
@@ -821,21 +835,21 @@ ApplicationWindow {
     Shortcut {
         sequence: "R"
         autoRepeat: false
-        enabled: window.current !== null
+        enabled: !window.typing && !window.helpOpen && !window.historyOpen && window.current !== null
         onActivated: window.playRow(window.current, true)
     }
 
     Shortcut {
         sequence: "A"
         autoRepeat: false
-        enabled: !searchField.activeFocus
+        enabled: !window.typing && !window.helpOpen && !window.historyOpen
         onActivated: player.audioOnly = !player.audioOnly
     }
 
     Shortcut {
         sequence: "F"
         autoRepeat: false
-        enabled: !searchField.activeFocus
+        enabled: !window.typing && !window.helpOpen && !window.historyOpen
         onActivated: player.toggleFullscreen()
     }
 
@@ -845,7 +859,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "V"
         autoRepeat: false
-        enabled: !searchField.activeFocus
+        enabled: !window.typing && !window.helpOpen && !window.historyOpen
         onActivated: player.cycleCodec()
     }
 
@@ -854,7 +868,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "N"
         autoRepeat: false
-        enabled: !searchField.activeFocus
+        enabled: !window.typing && !window.helpOpen && !window.historyOpen
         onActivated: window.autoAdvance = !window.autoAdvance
     }
 
@@ -869,7 +883,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "S"
         autoRepeat: false
-        enabled: !searchField.activeFocus && !window.helpOpen && !window.historyOpen
+        enabled: !window.typing && !window.helpOpen && !window.historyOpen
         onActivated: window.subscribeCurrentRow()
     }
 
@@ -886,7 +900,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "Delete"
         autoRepeat: false
-        enabled: !searchField.activeFocus && !window.helpOpen && !window.historyOpen
+        enabled: !window.typing && !window.helpOpen && !window.historyOpen
                  && !channelsMenu.opened
         onActivated: window.unfollowCurrentRow()
     }
@@ -894,13 +908,14 @@ ApplicationWindow {
     Shortcut {
         sequence: "?"
         autoRepeat: false
+        enabled: !window.typing && !window.historyOpen
         onActivated: window.helpOpen = !window.helpOpen
     }
 
     Shortcut {
         sequence: "Q"
         autoRepeat: false
-        enabled: !searchField.activeFocus
+        enabled: !window.typing && !window.helpOpen && !window.historyOpen
         onActivated: Qt.quit()
     }
 

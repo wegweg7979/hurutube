@@ -2,7 +2,6 @@
 
 #include <QDir>
 #include <QFile>
-#include <QRegularExpression>
 
 namespace Config {
 
@@ -22,19 +21,47 @@ QString readFrom(const QString &filePath, const QString &key)
     if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
         return {};
 
-    // `key = value`, optionally quoted, optionally followed by a comment. A value
-    // that needs a `#` inside it must be quoted, which is how a cookies file path
-    // containing a hash survives.
-    const QRegularExpression re(QStringLiteral(R"re(^\s*%1\s*=\s*(.*?)\s*(?:#.*)?$)re")
-                                    .arg(QRegularExpression::escape(key)));
+    // `key = value`, optionally quoted, optionally followed by a comment.
+    // Parsed structurally rather than by one regex: a quoted value may
+    // contain `#` (a cookies path with a hash in it), which the old
+    // `key\s*=\s*(.*?)\s*(?:#.*)?$` pattern truncated at the first `#`
+    // despite its own comment claiming quoted hashes survived.
     while (!file.atEnd()) {
-        const auto match = re.match(QString::fromUtf8(file.readLine()));
-        if (!match.hasMatch())
+        QString line = QString::fromUtf8(file.readLine());
+        // Leading space, then the key must follow exactly (so a longer key
+        // that merely starts with this one never answers for it), then `=`.
+        line = line.trimmed();
+        if (line.isEmpty() || line.startsWith(QLatin1Char('#')) || !line.startsWith(key))
             continue;
-        QString value = match.captured(1).trimmed();
-        if (value.size() >= 2 && value.startsWith(QLatin1Char('"')) && value.endsWith(QLatin1Char('"')))
-            value = value.mid(1, value.size() - 2);
-        return value;
+        QString rest = line.mid(key.size()).trimmed();
+        if (!rest.startsWith(QLatin1Char('=')))
+            continue;
+        rest = rest.mid(1).trimmed();
+
+        if (!rest.isEmpty() && rest.at(0) == QLatin1Char('"')) {
+            // Quoted: read to the closing quote (\" and \\ are escapes);
+            // anything after it -- a comment, typically -- is not the value.
+            QString value;
+            for (int i = 1; i < rest.size(); ++i) {
+                const QChar c = rest.at(i);
+                if (c == QLatin1Char('\\') && i + 1 < rest.size()) {
+                    const QChar next = rest.at(++i);
+                    if (next == QLatin1Char('"') || next == QLatin1Char('\\'))
+                        value += next;
+                    else
+                        value += QLatin1Char('\\') + next;
+                    continue;
+                }
+                if (c == QLatin1Char('"'))
+                    return value;
+                value += c;
+            }
+            return value;   // unterminated quote: take what there is
+        }
+
+        // Bare value: a `#` starts the trailing comment.
+        const int hash = rest.indexOf(QLatin1Char('#'));
+        return (hash >= 0 ? rest.left(hash) : rest).trimmed();
     }
     return {};
 }

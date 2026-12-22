@@ -55,8 +55,19 @@ QVariantList History::parse(const QByteArray &json)
         const QVariantMap row = value.toObject().toVariantMap();
         // An entry with no id cannot be resumed, matched, or removed: drop it
         // rather than carry a row the rest of the file cannot refer to.
-        if (row.value(QStringLiteral("id")).toString().size() != 11)
+        const QString id = row.value(QStringLiteral("id")).toString();
+        if (id.size() != 11)
             continue;
+        // The pane plays straight from these rows (playRow refuses a row with
+        // no url), and entries written before the url was kept have none:
+        // rebuild it from the id rather than leaving them unplayable.
+        if (row.value(QStringLiteral("url")).toString().isEmpty()) {
+            QVariantMap withUrl = row;
+            withUrl.insert(QStringLiteral("url"),
+                           QStringLiteral("https://www.youtube.com/watch?v=%1").arg(id));
+            entries.append(withUrl);
+            continue;
+        }
         entries.append(row);
     }
     return entries;
@@ -113,6 +124,13 @@ void History::remember(const QVariantMap &row)
     entry.insert(QStringLiteral("channel"), row.value(QStringLiteral("channel")).toString());
     entry.insert(QStringLiteral("duration"), row.value(QStringLiteral("duration")));
     entry.insert(QStringLiteral("seconds"), row.value(QStringLiteral("seconds")));
+    // The row's own url, or one rebuilt from the id: the history pane plays
+    // from the stored entry, and playRow refuses a row with no url -- which
+    // is what made pane playback silently do nothing.
+    const QString url = row.value(QStringLiteral("url")).toString();
+    entry.insert(QStringLiteral("url"),
+                 url.isEmpty() ? QStringLiteral("https://www.youtube.com/watch?v=%1").arg(id)
+                               : url);
     entry.insert(QStringLiteral("updated"), QDateTime::currentSecsSinceEpoch());
 
     double position = 0;

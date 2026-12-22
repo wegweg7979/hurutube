@@ -9,6 +9,12 @@ Rectangle {
 
     property bool confirmingClear: false
 
+    // A half-armed "C again to erase everything" must not survive closing
+    // the pane: reopening it and pressing C by habit would otherwise be
+    // the second press and wipe the history.
+    onVisibleChanged: if (!visible)
+                          confirmingClear = false
+
     signal dismissed()
     signal playRequested(var entry)
 

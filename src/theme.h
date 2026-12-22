@@ -78,6 +78,7 @@ private:
     void reload();
     void rearmWatcher();
     void refreshRounding();
+    void handleRoundingFinished(int exitCode, QProcess::ExitStatus status);
 
     QString m_currentDirectory;
     QString m_stateDirectory;

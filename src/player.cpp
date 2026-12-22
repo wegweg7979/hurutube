@@ -107,10 +107,36 @@ Player::Player(QObject *parent, const QString &mpvBinary, const QString &socketP
         setError(QStringLiteral("mpv socket: %1").arg(m_socket.errorString()));
     });
 
-    // What this machine can decode, asked once. It is the driver's own answer
-    // (`vainfo`), which is what makes `codec = auto` honest; with no answer the app
-    // restricts nothing and says so, rather than inferring a generation.
-    m_capability = Codec::probe();
+    // What this machine can decode, asked once -- asynchronously. It is the
+    // driver's own answer (`vainfo`), which is what makes `codec = auto`
+    // honest; with no answer the app restricts nothing and says so, rather
+    // than inferring a generation. Synchronous here meant a hung vainfo
+    // froze startup for its full timeout before the window could appear;
+    // applyCapability() adopts the answer when it lands (and restarts the
+    // engine if it changes the effective codec).
+    connect(&m_vainfo, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
+            [this](int, QProcess::ExitStatus status) {
+                if (m_shuttingDown)
+                    return;
+                if (status == QProcess::NormalExit)
+                    applyCapability(Codec::fromVainfo(
+                        QString::fromUtf8(m_vainfo.readAllStandardOutput())));
+                else
+                    applyCapability(Codec::Capability{});
+            });
+    connect(&m_vainfo, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart && !m_shuttingDown)
+            applyCapability(Codec::Capability{});
+    });
+    m_vainfo.start(QStringLiteral("vainfo"), {});
+
+    // A crashed engine is restarted a bounded number of times (see
+    // handleEngineExit): enough to ride out a transient, never a spin loop.
+    m_engineRestart.setSingleShot(true);
+    connect(&m_engineRestart, &QTimer::timeout, this, [this] {
+        if (!m_shuttingDown && m_process.state() == QProcess::NotRunning)
+            startEngine();
+    });
 
     // A play waiting on a resolve that never lands falls back to mpv's own
     // extraction -- after killing ours, so there is never more than one.
@@ -128,6 +154,10 @@ Player::Player(QObject *parent, const QString &mpvBinary, const QString &socketP
     });
     connect(&m_process, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished), this,
             &Player::handleEngineExit);
+    connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart)
+            setError(tr("could not start mpv (%1); is it installed?").arg(m_mpv));
+    });
 
     // The background resolver: one at a time, always for the newest request.
     connect(&m_resolve, &QProcess::readyReadStandardOutput, this, [this] {
@@ -261,8 +291,27 @@ Player::Player(QObject *parent, const QString &mpvBinary, const QString &socketP
             });
 }
 
+void Player::applyCapability(const Codec::Capability &capability)
+{
+    const QString before = formatSelector();
+    m_capability = capability;
+    emit codecChanged();
+    if (formatSelector() != before) {
+        // The probe changed what `auto` means: cached URLs were resolved
+        // under the old selector, and the engine's command line carries the
+        // old one. A resolve already in flight keeps the selector it was
+        // launched with -- restarting it would cost the user a second
+        // extraction for a wording change; its entry is simply not trusted
+        // beyond this session's engine restart. (A no-op restart before
+        // start(): restartRunningEngine defers to the first startEngine.)
+        m_cache.clear();
+        restartRunningEngine();
+    }
+}
+
 void Player::start()
 {
+    m_started = true;
     startEngine();
 }
 
@@ -277,7 +326,12 @@ Player::~Player()
     // paths go first.
     m_resolve.disconnect();
     m_process.disconnect();
+    m_vainfo.disconnect();
     m_socket.disconnect();
+    if (m_vainfo.state() != QProcess::NotRunning) {
+        m_vainfo.kill();
+        m_vainfo.waitForFinished(500);
+    }
     if (m_probeReply) {
         // Abort and forget, but never deleteLater() here: at teardown that reply may
         // already be gone and no event loop is left to honour the call (measured:
@@ -354,8 +408,16 @@ void Player::cycleCodec()
 
 void Player::restartRunningEngine()
 {
-    if (m_process.state() == QProcess::NotRunning)
-        return;  // nothing to restart; the next start() uses the new setting already
+    if (m_process.state() == QProcess::NotRunning) {
+        // Nothing running to restart. Before the first start() that is the
+        // normal startup order (setters run first, start() last) and the
+        // first startEngine picks the new setting up; after it, a down
+        // engine is a crashed one, and leaving it down bricks playback --
+        // the setter the user just used (V, cookie source) is the revival.
+        if (m_started && !m_shuttingDown)
+            startEngine();
+        return;
+    }
 
     m_process.closeWriteChannel();
     m_process.terminate();
@@ -463,10 +525,10 @@ void Player::startEngine()
                 .arg(QStringLiteral("js-runtimes=node,extractor-args=youtube:player_client=web_embedded"));
 
     m_process.start(m_mpv, args);
-    if (!m_process.waitForStarted(3000)) {
-        setError(tr("could not start mpv (%1); is it installed?").arg(m_mpv));
-        return;
-    }
+    // Not waitForStarted(): a missing binary reports through
+    // QProcess::errorOccurred (connected in the ctor), and the socket
+    // reconnect timer below already retries until the IPC server is up --
+    // a blocking wait here froze the UI whenever the start was slow.
     m_reconnect.start(100);
 }
 
@@ -512,11 +574,25 @@ void Player::handleEngineExit(int code, QProcess::ExitStatus status)
 
     const bool cleanClose = status == QProcess::NormalExit && code == 0;
     if (cleanClose) {
+        m_engineRestartAttempts = 0;
         emit engineClosed(wasPlaying, lastPosition, lastDuration);
         startEngine();
         return;
     }
     const QString reason = said.isEmpty() ? tr("exit code %1").arg(code) : said;
+    // A crash is not a close: restart a bounded number of times with a
+    // growing delay (a GPU reset is transient; a bad option is not, and
+    // either way the app must not spin respawning mpv). The budget resets
+    // when the engine next loads something successfully. Past the budget
+    // the engine stays down and
+    // says so -- the next explicit play (or V) still tries again through
+    // play()/restartRunningEngine().
+    if (!m_shuttingDown && m_engineRestartAttempts < 3) {
+        ++m_engineRestartAttempts;
+        setError(tr("the playback engine (mpv) stopped: %1").arg(reason));
+        m_engineRestart.start(400 * (1 << (m_engineRestartAttempts - 1)));
+        return;
+    }
     setError(tr("the playback engine (mpv) stopped: %1").arg(reason));
 }
 
@@ -575,6 +651,11 @@ void Player::updateVideoDescription()
 void Player::connectSocket()
 {
     if (m_socket.state() == QLocalSocket::ConnectedState)
+        return;
+    // No process, no socket to find: retrying every 300 ms against a
+    // missing mpv (failed start) would spin uselessly forever. The next
+    // startEngine() re-arms the reconnect timer.
+    if (m_process.state() == QProcess::NotRunning)
         return;
     m_socket.connectToServer(m_socketPath);
 }
@@ -671,8 +752,10 @@ void Player::resolveNextInQueue()
 // which would silently hand playback to mpv's own, much slower extraction.
 void Player::startResolve(const QString &url, bool withCookies)
 {
-    // Anonymous first, always: see resolveArguments(). Cookies are the fallback,
-    // and this flag is what stops the fallback from retrying itself.
+    // Cookies FIRST when a source exists (they defeat YouTube's throttle of
+    // anonymous streams -- see resolveArguments()); the anonymous retry on
+    // failure is the resolver-finished handler's job, and this flag is what
+    // stops that fallback from retrying itself.
     m_cookieRetryTried = withCookies;
     m_clientStep = 0;
     // One ladder per request, so the rungs cannot shift under it while it walks.
@@ -1076,6 +1159,14 @@ void Player::play(const QString &url, double startSeconds, const QString &title)
 {
     if (url.isEmpty())
         return;
+    // An engine that is down (crashed past its restart budget, or not yet
+    // revived) is started by the explicit act of playing -- otherwise the
+    // commands below queue into m_pending forever, as they did when a
+    // crash left the engine down with no way back but an app restart.
+    if (!m_shuttingDown && m_process.state() == QProcess::NotRunning) {
+        m_started = true;
+        startEngine();
+    }
     // A pending "try once more" belongs to the video it was scheduled for: a new
     // play must not be yanked back to the old row ten seconds later. The timer's own
     // call comes back with the same URL, so its grace survives.
@@ -1098,6 +1189,16 @@ void Player::play(const QString &url, double startSeconds, const QString &title)
 
     Resolves::Entry entry;
     if (m_cache.fresh(url, &entry)) {
+        // A fresh entry plays now -- which also cancels any play still
+        // waiting on the previous row's resolve. Without this, that stale
+        // pending play lands later (acceptResolved, or the 60 s timeout's
+        // fallBackToMpv) and hijacks this video with the old row's stream.
+        m_playTimeout.stop();
+        if (m_awaitingPlay) {
+            m_awaitingPlay = false;
+            m_pendingPlay = {};
+            emit resolvingChanged();
+        }
         setUsedCookies(entry.cookies);
         playResolved(entry);
         return;
@@ -1387,8 +1488,14 @@ void Player::handleProperty(int id, const QJsonValue &value)
             if (playing != m_playing) {
                 m_playing = playing;
                 emit stateChanged();
-                if (playing)
+                if (playing) {
+                    // The engine loaded something successfully: it has
+                    // earned back its crash-restart budget. (Resetting it
+                    // at socket-connect instead would let a crash-loop
+                    // that dies before loading anything restart forever.)
+                    m_engineRestartAttempts = 0;
                     emit started();
+                }
             }
         }
         break;

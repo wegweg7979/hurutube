@@ -72,6 +72,7 @@ private slots:
     void codecConfigWordsAreRead();
     void autoplayFlagIsReadAndFallsBackToTheCallersDefault();
     void themePixelFamilyFallsBackWithoutAGui();
+    void themeWatcherFollowsTheThemeFile();
     void codecAutoFollowsTheDriverNotTheModel();
     void codecOnlyDecodingEntrypointsCount();
     void codecSelectorAlwaysKeepsAWayToPlay();
@@ -276,6 +277,10 @@ void HurutubeTests::historyRemembersAndResumes()
     QCOMPARE(history.entries().first().toMap().value(QStringLiteral("position")).toDouble(), 120.0);
     // Opening it twice is what "watched 2 times" counts.
     QCOMPARE(history.entries().first().toMap().value(QStringLiteral("plays")).toInt(), 2);
+    // The stored row carries a playable url even when the remembered row
+    // had none (the pane plays from the stored entry).
+    QCOMPARE(history.entries().first().toMap().value(QStringLiteral("url")).toString(),
+             QStringLiteral("https://www.youtube.com/watch?v=aqz-KE-bpKQ"));
 
     history.remove(QStringLiteral("qiLUvCt3k6g"));
     QCOMPARE(history.count(), 1);
@@ -376,6 +381,13 @@ void HurutubeTests::historyDropsEntriesItCannotUse()
     // than a reason to refuse to start.
     QCOMPARE(History::parse(QByteArray("not json")).size(), 0);
     QVERIFY(History::serialize(entries).contains("aqz-KE-bpKQ"));
+
+    // An entry with no url (written by a build that did not keep one, or
+    // hand-made) gets one rebuilt from its id: the history pane plays from
+    // the stored row and refuses it without a url, which is what made pane
+    // playback silently do nothing.
+    QCOMPARE(entries.first().toMap().value(QStringLiteral("url")).toString(),
+             QStringLiteral("https://www.youtube.com/watch?v=aqz-KE-bpKQ"));
 }
 
 void HurutubeTests::cookiesAreCountedByName()
@@ -396,6 +408,19 @@ void HurutubeTests::cookiesAreCountedByName()
     // A path that is not there is zero, not a crash and not a guess.
     Cookies::count(QStringLiteral("/nonexistent/cookies.txt"), &cookies, &sessions);
     QCOMPARE(cookies, 0);
+    QCOMPARE(sessions, 0);
+
+    // A session-named cookie from somebody else's domain proves nothing
+    // about a YouTube sign-in (and `evilyoutube.com` is not YouTube).
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString foreign = dir.filePath(QStringLiteral("foreign.txt"));
+    writeFile(foreign, QStringLiteral(
+                           ".example.com\tTRUE\t/\tTRUE\t1799999999\tSID\tnot-youtube\n"
+                           ".evilyoutube.com\tTRUE\t/\tTRUE\t1799999999\t__Secure-1PSID\tnot-youtube\n"
+                           ".youtube.com\tTRUE\t/\tTRUE\t1799999999\tCONSENT\tyes\n"));
+    Cookies::count(foreign, &cookies, &sessions);
+    QCOMPARE(cookies, 3);
     QCOMPARE(sessions, 0);
 }
 
@@ -532,6 +557,7 @@ void HurutubeTests::channelSyncCookieHeaderIsSessionOnly()
                        // Another site's cookie, and an expired YouTube one: neither
                        // may travel to YouTube.
                        ".example.com\tTRUE\t/\tTRUE\t%1\tNID\tother\n"
+                       ".evilyoutube.com\tTRUE\t/\tTRUE\t%1\tEVIL\tother\n"
                        ".youtube.com\tTRUE\t/\tFALSE\t%2\tOLD\tgone\n"
                        "garbage line\n")
                        .arg(now + 3600).arg(now - 3600));
@@ -543,6 +569,8 @@ void HurutubeTests::channelSyncCookieHeaderIsSessionOnly()
     QVERIFY(header.contains("__Secure-3PSID=def456"));
     QVERIFY(header.contains("CONSENT=yes"));
     QVERIFY(!header.contains("NID=other"));
+    // A lookalike domain merely ending in "youtube.com" is not YouTube.
+    QVERIFY(!header.contains("EVIL=other"));
     QVERIFY(!header.contains("OLD=gone"));
 
     // No file at all is "no header", which makes sync report an honest reason
@@ -568,6 +596,17 @@ void HurutubeTests::configNumberReader()
     // 0 is a number and means "never refresh" -- not a missing key.
     writeFile(file, QStringLiteral("cookies_refresh_days = 0\n"));
     QCOMPARE(Config::numberFrom(file, QStringLiteral("cookies_refresh_days"), 3), 0);
+
+    // A quoted value may contain `#`: the parser is structural, not a regex
+    // that truncates at the first hash (which the old one did, despite its
+    // comment claiming quoted hashes survived).
+    writeFile(file, QStringLiteral("cookies_file = \"/tmp/a#b/cookies.txt\"  # mine\n"));
+    QCOMPARE(Config::readFrom(file, QStringLiteral("cookies_file")),
+             QStringLiteral("/tmp/a#b/cookies.txt"));
+
+    // A bare value still ends at its trailing comment.
+    writeFile(file, QStringLiteral("cookies_from = firefox # mine\n"));
+    QCOMPARE(Config::readFrom(file, QStringLiteral("cookies_from")), QStringLiteral("firefox"));
 }
 
 void HurutubeTests::cookieRefreshUsesTheJarAge()
@@ -894,6 +933,14 @@ void HurutubeTests::resolvesKeepFreshEntriesAcrossRuns()
     empty.stamp = QDateTime::currentSecsSinceEpoch();
     reopened.insert(QStringLiteral("https://www.youtube.com/watch?v=empty"), empty);
     QVERIFY(!reopened.fresh(QStringLiteral("https://www.youtube.com/watch?v=empty")));
+
+    // A stamp far in the future (clock skew, a hand-edited file) must not
+    // read as fresh forever.
+    Resolves::Entry future;
+    future.video = QStringLiteral("https://gv/future");
+    future.stamp = QDateTime::currentSecsSinceEpoch() + 10 * Resolves::kTtlSeconds;
+    reopened.insert(QStringLiteral("https://www.youtube.com/watch?v=future"), future);
+    QVERIFY(!reopened.fresh(QStringLiteral("https://www.youtube.com/watch?v=future")));
 }
 
 void HurutubeTests::resolvesDropExpiredEntriesOnLoad()
@@ -954,6 +1001,10 @@ void HurutubeTests::resolvesCapWhatTheyKeepAndForgetOnDemand()
         cache.insert(QStringLiteral("https://www.youtube.com/watch?v=%1").arg(i), entry);
     }
 
+    // The cap applies in memory too, not only on disk: inserting past it
+    // prunes the oldest rather than growing for the life of the process.
+    QCOMPARE(cache.count(), Resolves::kMaxEntries);
+
     Resolves reopened(path);
     QCOMPARE(reopened.count(), Resolves::kMaxEntries);
     // The cap keeps the NEWEST and drops the oldest, like history's.
@@ -1013,6 +1064,29 @@ void HurutubeTests::themePixelFamilyFallsBackWithoutAGui()
 {
     const QString fallback = QStringLiteral("JetBrainsMono Nerd Font");
     QCOMPARE(Theme::pixelFamily(fallback), fallback);
+}
+
+// Regression: the watcher armed its paths and the debounce was wired to
+// reload(), but nothing connected the watcher to the debounce -- so a theme
+// switch was never seen until the next app start. Drive the real Theme
+// against a temp theme dir and rewrite colors.toml underneath it.
+void HurutubeTests::themeWatcherFollowsTheThemeFile()
+{
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString stateDir = dir.filePath(QStringLiteral("state"));
+    const QString currentDir = stateDir + QStringLiteral("/current/theme");
+    writeFile(currentDir + QStringLiteral("/colors.toml"),
+              QStringLiteral("accent = \"#ff0000\"\n"));
+
+    Theme theme(currentDir, stateDir, nullptr, QStringLiteral("/usr/bin/true"));
+    QCOMPARE(theme.accent(), QStringLiteral("#ff0000"));
+
+    QSignalSpy spy(&theme, &Theme::changed);
+    writeFile(currentDir + QStringLiteral("/colors.toml"),
+              QStringLiteral("accent = \"#00ff00\"\n"));
+    QVERIFY(spy.wait(3000));
+    QCOMPARE(theme.accent(), QStringLiteral("#00ff00"));
 }
 
 // Subscription state is the user's own: it is written by the app, so the file has
@@ -1103,6 +1177,12 @@ void HurutubeTests::subscriptionsChannelIdsAreRecognised()
     QCOMPARE(Subscriptions::channelIdFrom(QStringLiteral("https://www.youtube.com/watch?v=OdjOdxEkZEU")),
              QString());
     QCOMPARE(Subscriptions::channelIdFrom(QString()), QString());
+    // Shape alone is not enough: "UC" + any 22 punctuation marks is not a
+    // channel id, bare or in a query, and must not be persisted as one.
+    QCOMPARE(Subscriptions::channelIdFrom(QStringLiteral("UC......................")), QString());
+    QCOMPARE(Subscriptions::channelIdFrom(
+                 QStringLiteral("https://www.youtube.com/feeds/videos.xml?channel_id=UC......................")),
+             QString());
 }
 
 // Unfollowing a channel must take its videos out of the list at once. The cache
@@ -1178,6 +1258,20 @@ void HurutubeTests::feedRowsComeFromTheRealReply()
     QCOMPARE(Feeds::relativeFrom(now - 600, now), QStringLiteral("10 min ago"));
     QCOMPARE(Feeds::relativeFrom(now - 3 * 3600, now), QStringLiteral("3 h ago"));
     QCOMPARE(Feeds::relativeFrom(now - 2 * 86400, now), QStringLiteral("2 d ago"));
+
+    // An entry with no media:statistics still gets a `views` key (empty):
+    // the delegate requires the property, and without the default the row
+    // would not be created at all.
+    const QByteArray noStats =
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+        "<feed xmlns:yt=\"http://www.youtube.com/xml/schemas/2015\" xmlns=\"http://www.w3.org/2005/Atom\">"
+        "<title>Chan</title>"
+        "<entry><yt:videoId>OdjOdxEkZEU</yt:videoId><title>No stats</title>"
+        "<published>2026-12-01T00:00:00+00:00</published></entry></feed>";
+    const QVariantList bare = Feeds::parse(noStats, channelId, QString(), now);
+    QCOMPARE(bare.size(), 1);
+    QVERIFY(bare.first().toMap().contains(QStringLiteral("views")));
+    QCOMPARE(bare.first().toMap().value(QStringLiteral("views")).toString(), QString());
 }
 
 // With a hundred subscriptions a full sweep is a hundred requests for a list that

@@ -29,7 +29,14 @@ public:
         qint64 stamp = 0;
         bool cookies = false;
 
-        bool fresh(qint64 now) const { return now - stamp < kTtlSeconds; }
+        // Bounded both ways: a stamp far in the future (clock skew, a
+        // hand-edited file) must not read as fresh forever, while a stamp
+        // slightly ahead of `now` (the unit tests stamp ascending entries)
+        // still counts.
+        bool fresh(qint64 now) const
+        {
+            return stamp <= now + kTtlSeconds && now - stamp < kTtlSeconds;
+        }
     };
 
     // `filePath` empty means ~/.local/state/hurutube/resolves.json, beside the

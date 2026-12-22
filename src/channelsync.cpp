@@ -92,6 +92,15 @@ QByteArray ChannelSync::cookieHeaderFor(const QString &cookiesFile, qint64 now)
     if (now == 0)
         now = QDateTime::currentSecsSinceEpoch();
 
+    // Dot-boundary suffix: `evilyoutube.com` ends with "youtube.com" too,
+    // and its cookies must not travel to YouTube in this header.
+    const auto isGoogleDomain = [](QString domain) {
+        if (domain.startsWith(QLatin1Char('.')))
+            domain.remove(0, 1);
+        return domain == QLatin1String("youtube.com") || domain.endsWith(QLatin1String(".youtube.com"))
+               || domain == QLatin1String("google.com") || domain.endsWith(QLatin1String(".google.com"));
+    };
+
     QByteArray header;
     QStringList seen;
     while (!file.atEnd()) {
@@ -106,9 +115,7 @@ QByteArray ChannelSync::cookieHeaderFor(const QString &cookiesFile, qint64 now)
         const QStringList fields = line.trimmed().split(QLatin1Char('\t'));
         if (fields.size() < 7)
             continue;
-        const QString domain = fields.at(0);
-        if (!domain.endsWith(QLatin1String("youtube.com"))
-            && !domain.endsWith(QLatin1String("google.com")))
+        if (!isGoogleDomain(fields.at(0)))
             continue;
         bool ok = false;
         const qint64 expiry = fields.at(4).toLongLong(&ok);
@@ -199,11 +206,18 @@ void ChannelSync::sync(const QString &cookiesFile)
 
 void ChannelSync::handleReply(QNetworkReply *reply)
 {
-    // A superseded reply must not answer for the new request.
-    if (reply != m_reply)
+    // A superseded reply must not answer for the new request -- but it is
+    // still this manager's reply to free (every other reply handler in the
+    // app deletes its own; this one leaked one per sync).
+    if (reply != m_reply) {
+        reply->deleteLater();
         return;
+    }
     m_reply = nullptr;
     reply->disconnect(this);
+    // Deferred deletion: the body/status/error are read below, synchronously,
+    // before the event loop can delete it.
+    reply->deleteLater();
 
     const QByteArray body = reply->readAll();
     const QNetworkReply::NetworkError error = reply->error();

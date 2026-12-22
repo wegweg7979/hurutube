@@ -197,6 +197,9 @@ private:
     void observe(int id, const QString &property);
     void connectSocket();
     void handleEngineExit(int code, QProcess::ExitStatus status);
+    // A VA-API probe answer landed (asynchronously): adopt it, and if it
+    // changes the effective codec, drop the cache and restart the engine.
+    void applyCapability(const Codec::Capability &capability);
     void updateVideoDescription();
     void stopStaleEngines();
     QString formatSelector() const;
@@ -302,6 +305,16 @@ private:
     bool m_observed = false;
     bool m_ready = false;
     bool m_shuttingDown = false;
+    // True once start() has been called: a setter that restarts the engine
+    // must not START one before that (main sets cookie/codec first, and an
+    // engine started by the setter is the 0.1.3 bug all over again), but
+    // after it, a down engine is revived instead of left down.
+    bool m_started = false;
+    // Bounded restarts after a non-clean engine exit (see handleEngineExit).
+    int m_engineRestartAttempts = 0;
+    QTimer m_engineRestart;
+    // The one-shot vainfo probe, asynchronous: see the ctor.
+    QProcess m_vainfo;
     QByteArray m_engineError;
 
     QProcess m_resolve;

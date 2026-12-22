@@ -28,6 +28,11 @@ Popup {
     // property by that name (Qt's own measurement), and overriding it fails the
     // whole component with "Cannot override FINAL property".
     property real windowRoom: 0
+    // True while the follow field has the keyboard: the window's single-key
+    // shortcuts must stand down (everywhere, not just for the search field)
+    // or typing a channel name quits the app on Q, seeks on the arrows, and
+    // plays on Space.
+    readonly property bool typing: addField.activeFocus
     height: windowRoom > 0
             ? Math.min(176 + pills.height, windowRoom)
             : (Overlay.overlay ? Math.min(176 + pills.height, Overlay.overlay.height - 160)

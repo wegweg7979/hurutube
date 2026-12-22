@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QProcess>
 #include <QString>
+#include <QTimer>
 #include <QVariantList>
 #include <QVariantMap>
 
@@ -88,7 +89,11 @@ private:
     void fail(const QString &message);
     void setHeading(const QString &heading);
     void fetchCredentials();
-    void performSearch(const QString &query);
+    // `freshCredentials`: the key/version were fetched for this very search,
+    // so an empty answer is a genuine "no results" -- with a cached pair an
+    // empty answer may instead be a rotated key, which is retried once with
+    // a fresh pair before concluding anything.
+    void performSearch(const QString &query, bool freshCredentials = false);
     void runYtDlp(const QString &url, const QString &heading);
     void handleFlatList(const QByteArray &json);
     QStringList cookieArguments() const;
@@ -99,8 +104,10 @@ private:
     bool needsCredentials() const { return m_key.isEmpty() || m_clientVersion.isEmpty(); }
 
     QString m_ytdlp;
-    QString m_ytdlpPointAt;
     QProcess m_ytdlpProcess;
+    // A listing that never answers must not hold `busy` (and a headless
+    // --search) forever: see the timeout in runYtDlp().
+    QTimer m_listingTimeout;
     QByteArray m_ytdlpOutput;
     QNetworkAccessManager m_network;
     QNetworkReply *m_reply = nullptr;

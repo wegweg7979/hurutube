@@ -6,6 +6,7 @@
 #include <QProcess>
 #include <QSet>
 #include <QString>
+#include <QTimer>
 #include <QVariantList>
 
 class QNetworkReply;
@@ -119,5 +120,7 @@ private:
 
     QString m_ytdlp;
     QProcess m_lookup;
+    // A lookup that never answers must not hold `busy` forever.
+    QTimer m_lookupTimeout;
     QByteArray m_lookupOutput;
 };

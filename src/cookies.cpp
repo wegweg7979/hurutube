@@ -31,6 +31,20 @@ bool isSessionCookie(const QString &name)
     return sessionNames.contains(name);
 }
 
+// A Google/YouTube domain, dot-boundary aware ("evilyoutube.com" is not
+// one) and tolerant of the #HttpOnly_ prefix on the domain field. Only
+// session cookies on such a domain may count toward "signed in": a SID from
+// some other site sharing the name proves nothing about YouTube.
+bool isGoogleDomain(QString domain)
+{
+    if (domain.startsWith(QStringLiteral("#HttpOnly_")))
+        domain = domain.mid(10);
+    if (domain.startsWith(QLatin1Char('.')))
+        domain.remove(0, 1);
+    return domain == QLatin1String("youtube.com") || domain.endsWith(QLatin1String(".youtube.com"))
+           || domain == QLatin1String("google.com") || domain.endsWith(QLatin1String(".google.com"));
+}
+
 // Firefox, because its cookies are a plain sqlite file: none of the keyring
 // failures that make the Chromium path fragile can apply, which is exactly why
 // it sits above the session-less cookies file.
@@ -86,7 +100,7 @@ void count(const QString &path, int *cookies, int *sessions)
         if (fields.size() < 7)
             continue;
         ++total;
-        if (isSessionCookie(fields.at(5)))
+        if (isGoogleDomain(fields.at(0)) && isSessionCookie(fields.at(5)))
             ++session;
     }
     if (cookies)

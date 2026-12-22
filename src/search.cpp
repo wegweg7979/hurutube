@@ -118,10 +118,36 @@ Search::Search(QObject *parent, const QString &ytdlpBinary)
     connect(&m_ytdlpProcess, &QProcess::readyReadStandardOutput, this, [this] {
         m_ytdlpOutput += m_ytdlpProcess.readAllStandardOutput();
     });
+    // A listing that cannot even start reports here (there is no finished()
+    // for a failed start), and one that never finishes is killed by the
+    // listing timeout -- a hung yt-dlp otherwise holds `busy` forever, in
+    // the window and in a headless --search alike.
+    connect(&m_ytdlpProcess, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart && m_runningId == m_requestId) {
+            m_listingTimeout.stop();
+            m_currentRequest.clear();
+            emit busyChanged();
+            fail(tr("could not start yt-dlp; is it installed?"));
+        }
+    });
+    m_listingTimeout.setSingleShot(true);
+    connect(&m_listingTimeout, &QTimer::timeout, this, [this] {
+        if (m_ytdlpProcess.state() == QProcess::NotRunning)
+            return;
+        // Invalidate the request first: the kill's finished() then reads as
+        // stale (m_runningId != m_requestId) and stays silent, and the
+        // failure is reported once, here.
+        ++m_requestId;
+        m_currentRequest.clear();
+        m_ytdlpProcess.kill();
+        emit busyChanged();
+        fail(tr("listing timed out"));
+    });
     connect(&m_ytdlpProcess,
             QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
             this,
             [this](int code, QProcess::ExitStatus status) {
+                m_listingTimeout.stop();
                 const QByteArray output = m_ytdlpOutput;
                 m_ytdlpOutput.clear();
                 // The app itself stopped this one (a newer listing took the
@@ -244,8 +270,6 @@ QString Search::classify(const QString &text)
         return QStringLiteral("shorts");
     if (!videoId(trimmed).isEmpty())
         return QStringLiteral("video");
-    if (trimmed.contains(QStringLiteral("list=")) && trimmed.contains(QStringLiteral("playlist")))
-        return QStringLiteral("playlist");
     if (trimmed.contains(QStringLiteral("list=")))
         return QStringLiteral("playlist");
     static const QRegularExpression channel(
@@ -367,6 +391,10 @@ void Search::fetchCredentials()
     request.setHeader(QNetworkRequest::UserAgentHeader, QString::fromLatin1(kUserAgent));
     request.setRawHeader("Accept-Language", "en-US,en;q=0.9");
     request.setRawHeader("Cookie", kConsentCookie);
+    // Bounded like every other request in the app (probes 4 s, feeds 15 s):
+    // unbounded, a stalled connection held `busy` -- and a headless search --
+    // forever.
+    request.setTransferTimeout(15000);
     QNetworkReply *reply = m_network.get(request);
     m_reply = reply;
     emit busyChanged();
@@ -399,7 +427,7 @@ void Search::fetchCredentials()
         if (!m_pendingQuery.isEmpty()) {
             const QString query = m_pendingQuery;
             m_pendingQuery.clear();
-            performSearch(query);
+            performSearch(query, true);
         }
     });
 }
@@ -418,7 +446,7 @@ void Search::search(const QString &query)
     performSearch(trimmed);
 }
 
-void Search::performSearch(const QString &query)
+void Search::performSearch(const QString &query, bool freshCredentials)
 {
     QJsonObject context;
     QJsonObject client;
@@ -440,10 +468,11 @@ void Search::performSearch(const QString &query)
     request.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
     request.setRawHeader("Accept-Language", "en-US,en;q=0.9");
     request.setRawHeader("Cookie", kConsentCookie);
+    request.setTransferTimeout(15000);
     QNetworkReply *reply = m_network.post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
     m_reply = reply;
     emit busyChanged();
-    connect(reply, &QNetworkReply::finished, this, [this, reply, query] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, query, freshCredentials] {
         // Superseded: the user has asked for something else, so this answer must
         // not be shown under the newer request's heading.
         if (reply != m_reply) {
@@ -460,12 +489,22 @@ void Search::performSearch(const QString &query)
             return;
         }
         const QVariantList rows = parseSearchResponse(body);
-        if (rows.isEmpty()) {
-            // Credentials rotate; a stale key answers 200 with no results, so
-            // drop them and let the next search fetch a fresh pair.
+        if (rows.isEmpty() && !freshCredentials) {
+            // Credentials rotate; a stale key answers 200 with no results --
+            // indistinguishable from a genuine empty answer. Retry ONCE
+            // with a fresh pair (the retry's empty answer is conclusive);
+            // the old code failed the search and cleared the credentials,
+            // so every gibberish query cost a homepage fetch after it.
             m_key.clear();
             m_clientVersion.clear();
-            fail(tr("no results for “%1”").arg(query));
+            m_pendingQuery = query;
+            fetchCredentials();
+            return;
+        }
+        if (rows.isEmpty()) {
+            // Fresh credentials, still nothing: the query genuinely has no
+            // videos. That is a result (an empty list), not a failure.
+            emit resultsReady(rows, m_heading);
             return;
         }
         emit resultsReady(rows, m_heading);
@@ -571,15 +610,12 @@ void Search::runYtDlp(const QString &url, const QString &heading)
     emit busyChanged();
     Restart::process(m_ytdlpProcess, m_ytdlp, arguments, QStringLiteral("the yt-dlp listing"),
                      1500, [this, thisRequest] { m_runningId = thisRequest; });
-    // Only wait when a start actually happened: a deferred one (the previous
-    // listing would not die) is not a failure, and waiting on it would report
-    // "could not start yt-dlp" for a listing that is about to run.
-    if (m_ytdlpProcess.state() != QProcess::NotRunning
-        && !m_ytdlpProcess.waitForStarted(3000)) {
-        m_currentRequest.clear();
-        emit busyChanged();
-        fail(tr("could not start yt-dlp; is it installed?"));
-    }
+    // No waitForStarted() here: it blocked the UI thread for up to 3 s on
+    // every listing, and a start that never happens is reported by the
+    // errorOccurred handler in the ctor (a deferred start included -- the
+    // handler checks which request is running). The timeout bounds a start
+    // that hangs either way.
+    m_listingTimeout.start(60000);
 }
 
 void Search::handleFlatList(const QByteArray &json)

@@ -1,6 +1,11 @@
 #!/bin/bash
 set -euo pipefail
 
+# The jar holds live session cookies. umask 077 from the start, so the file
+# yt-dlp creates below (after the mktemp file is removed) is born 0600
+# rather than briefly world-readable while it is counted and moved.
+umask 077
+
 # Refresh the cookies file hurutube reads (~/.cache/hurutube/cookies.txt) from the
 # browser that is actually signed in.
 #

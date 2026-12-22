@@ -60,9 +60,10 @@ rather than filtered out afterwards, and a /shorts/ link is refused instead of
 played. Channel listings come from the /videos tab, which carries none either.
 
 Everything else is deliberately absent — no download button, no thumbnail cache,
-no account, no shorts, no feed. What was watched is remembered locally with its
-position, so the next play resumes where you stopped. Every path is also
-reachable from a shell (`hurutube --search … --no-window`, `--history`,
+no Shorts. What was watched is remembered locally with its position, so the next
+play resumes where you stopped. Channels can be followed in the app's own list
+(public feeds; the account's subscriptions can be synced in, add-only), and
+every path is also reachable from a shell (`hurutube --search …`, `--history`,
 `--status`).
 
 %prep

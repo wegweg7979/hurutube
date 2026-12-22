@@ -1,7 +1,5 @@
 #include "theme.h"
 
-#include "restartprocess.h"
-
 #include <QDebug>
 #include <QDir>
 #include <QFile>
@@ -55,6 +53,15 @@ Theme::Theme(const QString &currentDirectory, const QString &stateDirectory, QOb
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(120);
     connect(&m_debounce, &QTimer::timeout, this, &Theme::reload);
+    // The watcher itself: without these the paths are armed (rearmWatcher)
+    // but nothing ever starts the debounce, so a theme switch was only seen
+    // at the next app start.
+    connect(&m_watcher, &QFileSystemWatcher::fileChanged, &m_debounce,
+            [this] { m_debounce.start(); });
+    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, &m_debounce,
+            [this] { m_debounce.start(); });
+    connect(&m_roundingProcess, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+            this, &Theme::handleRoundingFinished);
 
     // Hyprland's rounding can change at runtime (a theme may set it), and it is
     // read through `hyprctl`, so poll it rather than watch a file.
@@ -70,7 +77,16 @@ Theme::Theme(const QString &currentDirectory, const QString &stateDirectory, QOb
     refreshRounding();
 }
 
-Theme::~Theme() = default;
+Theme::~Theme()
+{
+    // Same trap as the other process owners: ~QProcess waits and emits
+    // finished(), whose handler would touch members being torn down.
+    m_roundingProcess.disconnect();
+    if (m_roundingProcess.state() != QProcess::NotRunning) {
+        m_roundingProcess.kill();
+        m_roundingProcess.waitForFinished(500);
+    }
+}
 
 QString Theme::pixelFamily(const QString &fallback)
 {
@@ -161,15 +177,13 @@ void Theme::refreshRounding()
         qWarning().noquote() << "hurutube: hyprctl is still running; skipping this rounding poll";
         return;
     }
+    // Asynchronous: this runs on a 5 s poll, and a blocking wait here froze
+    // the UI thread for as long as a hung hyprctl took to be killed.
     m_roundingProcess.start(m_hyprctl, {QStringLiteral("-j"), QStringLiteral("getoption"), QStringLiteral("decoration:rounding")});
-    if (!m_roundingProcess.waitForFinished(1200)) {
-        m_roundingProcess.kill();
-        // Wait for the kill to be reaped. Returning while the object still reads
-        // Running is wrong in two ways: the process is left behind, and the next
-        // poll is skipped by the guard above as if a poll were still in flight.
-        m_roundingProcess.waitForFinished(500);
-        return;
-    }
+}
+
+void Theme::handleRoundingFinished(int, QProcess::ExitStatus)
+{
     const QJsonObject root = QJsonDocument::fromJson(m_roundingProcess.readAllStandardOutput()).object();
     if (!root.contains(QStringLiteral("int")))
         return;

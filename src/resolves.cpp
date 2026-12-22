@@ -39,6 +39,17 @@ void Resolves::insert(const QString &url, const Entry &entry)
     if (url.isEmpty() || entry.video.isEmpty())
         return;
     m_entries.insert(url, entry);
+    // The cap used to apply only on disk (save()): in memory the map grew
+    // for as long as the process lived. Prune here too, oldest first.
+    while (m_entries.size() > kMaxEntries) {
+        auto oldest = m_entries.constBegin();
+        for (auto it = m_entries.constBegin(); it != m_entries.constEnd(); ++it) {
+            if (it.value().stamp < oldest.value().stamp)
+                oldest = it;
+        }
+        const QString oldestKey = oldest.key();
+        m_entries.remove(oldestKey);
+    }
     save();
 }
 
@@ -122,5 +133,6 @@ void Resolves::save() const
         return;
     }
     file.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
-    file.commit();
+    if (!file.commit())
+        qWarning("resolves: cannot commit %s", qPrintable(m_path));
 }

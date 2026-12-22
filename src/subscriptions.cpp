@@ -64,14 +64,29 @@ QByteArray Subscriptions::serialize(const QVariantList &entries, qint64 lastLook
 QString Subscriptions::channelIdFrom(const QString &text)
 {
     const QString trimmed = text.trimmed();
-    if (trimmed.size() == kChannelIdLength && trimmed.startsWith(QStringLiteral("UC")))
+    // Charset as well as shape: the regex path below has always checked it,
+    // and without it here "UC" + any 22 punctuation marks passed as a
+    // channel id and got persisted as a subscription nothing could fetch.
+    const auto isChannelId = [](const QString &candidate) {
+        if (candidate.size() != kChannelIdLength || !candidate.startsWith(QStringLiteral("UC")))
+            return false;
+        for (const QChar c : candidate) {
+            const ushort u = c.unicode();
+            const bool letter = (u >= 'A' && u <= 'Z') || (u >= 'a' && u <= 'z');
+            const bool digit = u >= '0' && u <= '9';
+            if (!letter && !digit && c != QLatin1Char('-') && c != QLatin1Char('_'))
+                return false;
+        }
+        return true;
+    };
+    if (isChannelId(trimmed))
         return trimmed;
 
     // ?channel_id=UC… is what a feed URL and many share links carry, and
     // /channel/UC… is what a channel page uses. Both are a channel id in plain
     // sight, so neither needs a lookup.
     const QString id = QUrlQuery(QUrl(trimmed).query()).queryItemValue(QStringLiteral("channel_id"));
-    if (id.size() == kChannelIdLength && id.startsWith(QStringLiteral("UC")))
+    if (isChannelId(id))
         return id;
 
     static const QRegularExpression pathId(QStringLiteral(R"(/channel/(UC[A-Za-z0-9_-]{22}))"));
